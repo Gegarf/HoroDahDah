@@ -1,0 +1,27 @@
+[workspace]
+
+[package]
+name = "HoroDahDah"
+version = "6.0.0"
+edition = "2024"
+
+[[bin]]
+name = "HoroDahDah"
+path = "main.rs"
+
+[dependencies]
+eframe = { version = "0.29", features = ["default_fonts", "glow"] }
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+quick-xml = { version = "0.37", features = ["serialize"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+
+[profile.release]
+opt-level = 'z'        # Optimise pour la taille (ou '3' pour la vitesse maximale)
+lto = true             # Link-Time Optimization : supprime le code mort entre les différentes crates
+codegen-units = 1      # Réduit le parallélisme de compilation pour permettre une meilleure optimisation globale (réduit la taille)
+strip = true           # Supprime complètement les symboles de débogage et les tables de noms
+panic = 'abort'        # Désactive la gestion complexe des unwinds en cas de panic (gagne plusieurs centaines de Ko)
