@@ -6,6 +6,8 @@ use std::{
     error::Error,
     fs, io,
     path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -46,6 +48,8 @@ struct Project {
     valuation: f64,
     #[serde(rename = "heures", alias = "hours")]
     hours: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    notes: String,
     #[serde(
         default,
         rename = "sous_missions",
@@ -61,6 +65,11 @@ struct Project {
 struct ProjectStore {
     #[serde(rename = "projet", default)]
     projects: Vec<Project>,
+}
+
+#[derive(Deserialize)]
+struct GitHubRelease {
+    tag_name: String,
 }
 
 // Préférences enregistrées localement sur le poste de l'utilisateur.
@@ -92,11 +101,19 @@ struct EditProject {
     valuation: String,
 }
 
+struct EditProjectNotes {
+    id: u64,
+    project_name: String,
+    notes: String,
+}
+
 // Etat complet de l'interface et des préférences de l'application.
 struct TrackerApp {
     projects: Vec<Project>,
     editing_project: Option<EditProject>,
+    editing_project_notes: Option<EditProjectNotes>,
     expanded_project: Option<u64>,
+    hovered_project: Option<u64>,
     new_sub_mission_stage: String,
     new_name: String,
     new_valuation: String,
@@ -105,7 +122,12 @@ struct TrackerApp {
     options_path: String,
     options_refresh: String,
     options_sort_descending: bool,
+    options_path_dirty: bool,
     options_open: bool,
+    options_message: Option<(String, bool)>,
+    about_open: bool,
+    update_check_receiver: Option<Receiver<Result<String, String>>>,
+    update_status: Option<String>,
     last_refresh: Instant,
 
     frame_count: u32,
@@ -179,7 +201,9 @@ impl TrackerApp {
         Self {
             projects,
             editing_project: None,
+            editing_project_notes: None,
             expanded_project: None,
+            hovered_project: None,
             new_sub_mission_stage: SUB_MISSION_STAGES[0].to_owned(),
             new_name: String::new(),
             new_valuation: String::new(),
@@ -188,7 +212,12 @@ impl TrackerApp {
             options_path,
             options_refresh,
             options_sort_descending,
+            options_path_dirty: false,
             options_open: false,
+            options_message: None,
+            about_open: false,
+            update_check_receiver: None,
+            update_status: None,
             last_refresh: Instant::now(),
 
             frame_count: 0,
@@ -249,6 +278,7 @@ impl TrackerApp {
             name,
             valuation,
             hours: 0,
+            notes: String::new(),
             sub_missions: Vec::new(),
         };
         match update_projects(&path, |projects| {
@@ -295,19 +325,19 @@ impl TrackerApp {
     fn apply_options(&mut self) {
         let data_path = self.options_path.trim();
         if data_path.is_empty() || !data_path.to_ascii_lowercase().ends_with(".xml") {
-            self.show_message(
-                "Indiquez le chemin complet d’un fichier qui se termine par .xml.",
+            self.options_message = Some((
+                "Indiquez le chemin complet d’un fichier qui se termine par .xml.".to_owned(),
                 true,
-            );
+            ));
             return;
         }
         let refresh_seconds = match self.options_refresh.trim().parse::<u64>() {
             Ok(seconds) if valid_refresh(seconds) => seconds,
             _ => {
-                self.show_message(
-                    "La fréquence doit être un nombre de secondes entre 5 et 3600.",
+                self.options_message = Some((
+                    "La fréquence doit être un nombre de secondes entre 5 et 3600.".to_owned(),
                     true,
-                );
+                ));
                 return;
             }
         };
@@ -316,19 +346,19 @@ impl TrackerApp {
             Ok(projects) => projects,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 if let Err(error) = write_projects(&path, &self.projects) {
-                    self.show_message(
+                    self.options_message = Some((
                         format!("Chemin SMB inaccessible ou fichier XML invalide : {error}"),
                         true,
-                    );
+                    ));
                     return;
                 }
                 self.projects.clone()
             }
             Err(error) => {
-                self.show_message(
+                self.options_message = Some((
                     format!("Chemin SMB inaccessible ou fichier XML invalide : {error}"),
                     true,
-                );
+                ));
                 return;
             }
         };
@@ -339,17 +369,204 @@ impl TrackerApp {
             sort_descending: self.options_sort_descending,
         };
         if let Err(error) = self.save_settings(&updated_settings) {
-            self.show_message(
+            self.options_message = Some((
                 format!("Impossible d’enregistrer les options : {error}"),
                 true,
-            );
+            ));
             return;
         }
         self.settings = updated_settings;
         self.projects = new_projects;
         self.last_refresh = Instant::now();
-        self.options_open = false;
-        self.show_message("Options enregistrées", false);
+        self.options_message = Some(("Modifications enregistrées.".to_owned(), false));
+    }
+
+    fn save_live_options(&mut self) {
+        let refresh_seconds = match self.options_refresh.trim().parse::<u64>() {
+            Ok(seconds) if valid_refresh(seconds) => seconds,
+            _ => self.settings.refresh_seconds,
+        };
+        let updated_settings = Settings {
+            data_path: self.settings.data_path.clone(),
+            refresh_seconds,
+            dark_mode: self.settings.dark_mode,
+            sort_descending: self.options_sort_descending,
+        };
+        match self.save_settings(&updated_settings) {
+            Ok(()) => {
+                self.settings = updated_settings;
+                self.options_message = None;
+            }
+            Err(error) => {
+                self.options_message = Some((
+                    format!("Impossible d’enregistrer les options : {error}"),
+                    true,
+                ));
+            }
+        }
+    }
+
+    fn check_for_updates(&mut self) {
+        if self.update_check_receiver.is_some() {
+            return;
+        }
+        self.update_status = Some("Vérification en cours…".to_owned());
+        let (sender, receiver) = mpsc::channel();
+        self.update_check_receiver = Some(receiver);
+        thread::spawn(move || {
+            let result = check_latest_release();
+            let _ = sender.send(result);
+        });
+    }
+
+    fn poll_update_check(&mut self) {
+        let result = self.update_check_receiver.as_ref().map(Receiver::try_recv);
+        match result {
+            Some(Ok(Ok(status))) => {
+                self.update_check_receiver = None;
+                self.update_status = Some(status);
+            }
+            Some(Ok(Err(error))) => {
+                self.update_check_receiver = None;
+                self.update_status = Some(format!("Vérification impossible : {error}"));
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.update_check_receiver = None;
+                self.update_status = Some("La vérification des mises à jour a échoué.".to_owned());
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+    }
+
+    fn draw_about(&mut self, ctx: &egui::Context) {
+        let mut open = self.about_open;
+        egui::Window::new("À propos de HoroDahDah")
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(420.0)
+            .frame(popup_frame(ctx))
+            .show(ctx, |ui| {
+                ui.label(egui::RichText::new("HoroDahDah").size(18.0).strong());
+                ui.add_space(8.0);
+                ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                ui.add_space(8.0);
+                let checking = self.update_check_receiver.is_some();
+                if ui
+                    .add_enabled(
+                        !checking,
+                        egui::Button::new("Vérifier les mises à jour")
+                            .fill(egui::Color32::from_rgb(183, 146, 0)),
+                    )
+                    .clicked()
+                {
+                    self.check_for_updates();
+                }
+                if let Some(status) = &self.update_status {
+                    ui.add_space(5.0);
+                    ui.label(status);
+                }
+                ui.add_space(10.0);
+                ui.hyperlink_to("Projet sur GitHub", "https://github.com/Gegarf/HoroDahDah");
+            });
+        self.about_open = open;
+    }
+
+    fn draw_edit_project(&mut self, ctx: &egui::Context) {
+        let mut save = None;
+        let mut cancel = false;
+        let mut open = true;
+        {
+            let Some(project) = self.editing_project.as_mut() else {
+                return;
+            };
+            egui::Window::new("Modifier un projet")
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_width(380.0)
+                .frame(popup_frame(ctx))
+                .show(ctx, |ui| {
+                    ui.label("Nom du projet");
+                    ui.add(egui::TextEdit::singleline(&mut project.name).desired_width(300.0));
+                    ui.add_space(8.0);
+                    ui.label("Valeur (€)");
+                    ui.add(egui::TextEdit::singleline(&mut project.valuation).desired_width(140.0));
+                    let valid = !project.name.trim().is_empty()
+                        && parse_euros(&project.valuation).is_some();
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Annuler").clicked() {
+                            cancel = true;
+                        }
+                        if ui
+                            .add_enabled(valid, egui::Button::new(" Enregistrer "))
+                            .clicked()
+                        {
+                            if let Some(value) = parse_euros(&project.valuation) {
+                                save = Some((project.id, project.name.trim().to_owned(), value));
+                            }
+                        }
+                    });
+                });
+        }
+        if let Some((id, name, valuation)) = save {
+            self.update_project(id, move |project| {
+                project.name = name;
+                project.valuation = valuation;
+                Ok(())
+            });
+            self.editing_project = None;
+        } else if cancel || !open {
+            self.editing_project = None;
+        }
+    }
+
+    fn draw_edit_project_notes(&mut self, ctx: &egui::Context) {
+        let mut save = None;
+        let mut cancel = false;
+        let mut open = true;
+        {
+            let Some(notes) = self.editing_project_notes.as_mut() else {
+                return;
+            };
+            egui::Window::new(format!("Notes — {}", notes.project_name))
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_width(420.0)
+                .frame(popup_frame(ctx))
+                .show(ctx, |ui| {
+                    ui.label("Commentaires du projet");
+                    ui.add(
+                        egui::TextEdit::multiline(&mut notes.notes)
+                            .desired_rows(7)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Écrivez vos commentaires ici…"),
+                    );
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Annuler").clicked() {
+                            cancel = true;
+                        }
+                        if ui.button("Enregistrer").clicked() {
+                            save = Some((notes.id, notes.notes.clone()));
+                        }
+                    });
+                });
+        }
+        if let Some((id, notes)) = save {
+            self.update_project(id, move |project| {
+                project.notes = notes;
+                Ok(())
+            });
+            self.editing_project_notes = None;
+        } else if cancel || !open {
+            self.editing_project_notes = None;
+        }
     }
 }
 
@@ -546,6 +763,16 @@ fn apply_visuals(ctx: &egui::Context, dark_mode: bool) {
     ctx.set_visuals(visuals);
 }
 
+fn popup_frame(ctx: &egui::Context) -> egui::Frame {
+    let visuals = ctx.style().visuals.clone();
+    egui::Frame::none()
+        .fill(visuals.window_fill)
+        .stroke(visuals.window_stroke)
+        .rounding(visuals.window_rounding)
+        .inner_margin(egui::Margin::same(16.0))
+        .shadow(visuals.window_shadow)
+}
+
 fn install_calibri_font(ctx: &egui::Context) {
     // Charge Calibri sur Windows; en cas d'échec, egui conserve sa police intégrée.
     let windows_dir = std::env::var_os("WINDIR").map(PathBuf::from);
@@ -586,6 +813,233 @@ fn draw_clock_icon(ui: &mut egui::Ui) {
     painter.line_segment(
         [center, center + egui::vec2(6.0, 3.0)],
         egui::Stroke::new(2.0_f32, egui::Color32::WHITE),
+    );
+}
+
+fn draw_about_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let center = rect.center();
+    painter.circle_stroke(center, 9.0, egui::Stroke::new(1.8_f32, color));
+    painter.circle_filled(center + egui::vec2(0.0, -4.0), 1.2, color);
+    painter.line_segment(
+        [
+            center + egui::vec2(0.0, -1.0),
+            center + egui::vec2(0.0, 5.0),
+        ],
+        egui::Stroke::new(2.0_f32, color),
+    );
+}
+
+fn draw_refresh_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let center = rect.center();
+    let radius = 8.0;
+    let points: Vec<_> = (0..=24)
+        .map(|step| {
+            let angle = -2.2 + step as f32 * (4.8 / 24.0);
+            center + egui::vec2(angle.cos() * radius, angle.sin() * radius)
+        })
+        .collect();
+    painter.add(egui::Shape::line(points, egui::Stroke::new(2.0_f32, color)));
+
+    let end = center + egui::vec2(1.84_f32.cos() * radius, 1.84_f32.sin() * radius);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            end + egui::vec2(4.0, -1.0),
+            end + egui::vec2(-1.0, -3.0),
+            end + egui::vec2(-1.0, 2.0),
+        ],
+        color,
+        egui::Stroke::NONE,
+    ));
+}
+
+fn draw_gear_icon(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    color: egui::Color32,
+    center_color: egui::Color32,
+) {
+    let center = rect.center();
+    let teeth: Vec<_> = (0..32)
+        .map(|index| {
+            let angle = std::f32::consts::TAU * index as f32 / 32.0;
+            let radius = if index % 4 < 2 { 8.5 } else { 6.5 };
+            center + egui::vec2(angle.cos(), angle.sin()) * radius
+        })
+        .collect();
+    painter.add(egui::Shape::convex_polygon(
+        teeth,
+        color,
+        egui::Stroke::NONE,
+    ));
+    painter.circle_filled(center, 3.0, center_color);
+}
+
+fn draw_theme_icon(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    dark_mode: bool,
+    color: egui::Color32,
+    button_fill: egui::Color32,
+) {
+    let center = rect.center();
+    if dark_mode {
+        painter.circle_filled(center, 5.0, color);
+        for step in 0..8 {
+            let angle = step as f32 * std::f32::consts::TAU / 8.0;
+            let direction = egui::vec2(angle.cos(), angle.sin());
+            painter.line_segment(
+                [center + direction * 8.0, center + direction * 11.0],
+                egui::Stroke::new(1.8_f32, color),
+            );
+        }
+    } else {
+        painter.circle_filled(center, 7.0, color);
+        painter.circle_filled(center + egui::vec2(3.5, -2.5), 6.0, button_fill);
+    }
+}
+
+fn draw_plus_minus_icon(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    plus: bool,
+    color: egui::Color32,
+) {
+    let center = rect.center();
+    painter.line_segment(
+        [
+            center + egui::vec2(-5.0, 0.0),
+            center + egui::vec2(5.0, 0.0),
+        ],
+        egui::Stroke::new(2.2_f32, color),
+    );
+    if plus {
+        painter.line_segment(
+            [
+                center + egui::vec2(0.0, -5.0),
+                center + egui::vec2(0.0, 5.0),
+            ],
+            egui::Stroke::new(2.2_f32, color),
+        );
+    }
+}
+
+fn icon_action_button(ui: &mut egui::Ui, tooltip: &str, size: f32) -> egui::Response {
+    let fill = ui.visuals().widgets.inactive.bg_fill;
+    ui.add(
+        egui::Button::new("")
+            .fill(fill)
+            .min_size(egui::vec2(size, size)),
+    )
+    .on_hover_text(tooltip)
+}
+
+fn draw_edit_icon(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    color: egui::Color32,
+    button_fill: egui::Color32,
+) {
+    let center = rect.center();
+    let body = [
+        center + egui::vec2(-5.0, 3.0),
+        center + egui::vec2(3.0, -6.0),
+        center + egui::vec2(6.0, -3.0),
+        center + egui::vec2(-2.0, 6.0),
+    ];
+    let mut outline = body.to_vec();
+    outline.push(body[0]);
+    painter.add(egui::Shape::line(
+        outline,
+        egui::Stroke::new(1.8_f32, color),
+    ));
+    painter.add(egui::Shape::line(
+        vec![body[0], center + egui::vec2(-7.0, 8.0), body[3]],
+        egui::Stroke::new(1.8_f32, color),
+    ));
+    painter.line_segment(
+        [
+            center + egui::vec2(-1.5, -1.5),
+            center + egui::vec2(1.5, 1.5),
+        ],
+        egui::Stroke::new(1.2_f32, button_fill),
+    );
+}
+
+fn draw_trash_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let center = rect.center();
+    let stroke = egui::Stroke::new(1.8_f32, color);
+    painter.line_segment(
+        [
+            center + egui::vec2(-6.0, -4.5),
+            center + egui::vec2(6.0, -4.5),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            center + egui::vec2(-2.0, -6.5),
+            center + egui::vec2(2.0, -6.5),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            center + egui::vec2(-4.5, -2.5),
+            center + egui::vec2(-3.5, 6.5),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            center + egui::vec2(4.5, -2.5),
+            center + egui::vec2(3.5, 6.5),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            center + egui::vec2(-3.5, 6.5),
+            center + egui::vec2(3.5, 6.5),
+        ],
+        stroke,
+    );
+    for x in [-1.5, 1.5] {
+        painter.line_segment(
+            [center + egui::vec2(x, -1.0), center + egui::vec2(x, 4.0)],
+            egui::Stroke::new(1.2_f32, color),
+        );
+    }
+}
+
+fn draw_comment_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let center = rect.center();
+    let bubble = egui::Rect::from_center_size(center, egui::vec2(16.0, 12.0));
+    painter.rect_stroke(
+        bubble,
+        egui::Rounding::same(3.0),
+        egui::Stroke::new(1.8_f32, color),
+    );
+    painter.add(egui::Shape::line(
+        vec![
+            center + egui::vec2(-4.0, 6.0),
+            center + egui::vec2(-6.0, 9.0),
+            center + egui::vec2(0.0, 6.0),
+        ],
+        egui::Stroke::new(1.8_f32, color),
+    ));
+    painter.line_segment(
+        [
+            center + egui::vec2(-4.0, -1.0),
+            center + egui::vec2(4.0, -1.0),
+        ],
+        egui::Stroke::new(1.2_f32, color),
+    );
+    painter.line_segment(
+        [
+            center + egui::vec2(-4.0, 2.0),
+            center + egui::vec2(2.0, 2.0),
+        ],
+        egui::Stroke::new(1.2_f32, color),
     );
 }
 
@@ -758,6 +1212,7 @@ impl eframe::App for TrackerApp {
         }
 
         let enter_pressed = ctx.input(|input| input.key_pressed(egui::Key::Enter));
+        self.poll_update_check();
         let mut add_requested = false;
         let mut project_action: Option<(u64, Option<String>, i32)> = None;
         let mut project_click: Option<u64> = None;
@@ -766,27 +1221,93 @@ impl eframe::App for TrackerApp {
         let mut remove_sub_mission: Option<(u64, String)> = None;
         let mut delete_request: Option<(u64, String)> = None;
         let mut edit_request: Option<EditProject> = None;
+        let mut notes_request: Option<EditProjectNotes> = None;
+        let mut hovered_project = None;
         let mut open_options = false;
+        let mut open_about = false;
         let mut toggle_dark_mode = false;
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.horizontal(|ui| {
-                    draw_clock_icon(ui);
-                    ui.heading(egui::RichText::new("HoroDahDah").size(29.0).strong());
+            egui::Frame::group(ui.style())
+                .fill(surface_color(self.settings.dark_mode))
+                .inner_margin(egui::Margin::same(14.0))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        draw_clock_icon(ui);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.heading(egui::RichText::new("HoroDahDah").size(24.0).strong());
+                            ui.label(
+                                egui::RichText::new("Suivi des projets et du temps de travail")
+                                    .size(12.0)
+                                    .color(egui::Color32::from_gray(145)),
+                            );
+                        });
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                let control = ui.visuals().widgets.inactive.bg_fill;
+                                let icon_color = foreground_color(self.settings.dark_mode);
+                                let about = ui
+                                    .add(
+                                        egui::Button::new("")
+                                            .fill(control)
+                                            .min_size(egui::vec2(38.0, 38.0)),
+                                    )
+                                    .on_hover_text("À propos de");
+                                draw_about_icon(ui.painter(), about.rect, icon_color);
+                                if about.clicked() {
+                                    open_about = true;
+                                }
+                                let theme_tooltip = if self.settings.dark_mode {
+                                    "Passer en mode clair"
+                                } else {
+                                    "Passer en mode sombre"
+                                };
+                                let theme = ui
+                                    .add(
+                                        egui::Button::new("")
+                                            .fill(control)
+                                            .min_size(egui::vec2(38.0, 38.0)),
+                                    )
+                                    .on_hover_text(theme_tooltip);
+                                draw_theme_icon(
+                                    ui.painter(),
+                                    theme.rect,
+                                    self.settings.dark_mode,
+                                    egui::Color32::from_rgb(183, 146, 0),
+                                    control,
+                                );
+                                if theme.clicked() {
+                                    toggle_dark_mode = true;
+                                }
+                                let options = ui
+                                    .add(
+                                        egui::Button::new("")
+                                            .fill(control)
+                                            .min_size(egui::vec2(38.0, 38.0)),
+                                    )
+                                    .on_hover_text("Options");
+                                draw_gear_icon(ui.painter(), options.rect, icon_color, control);
+                                if options.clicked() {
+                                    open_options = true;
+                                }
+                                let refresh = ui
+                                    .add(
+                                        egui::Button::new("")
+                                            .fill(control)
+                                            .min_size(egui::vec2(38.0, 38.0)),
+                                    )
+                                    .on_hover_text("Actualiser");
+                                draw_refresh_icon(ui.painter(), refresh.rect, icon_color);
+                                if refresh.clicked() {
+                                    self.refresh_projects();
+                                }
+                            },
+                        );
+                    });
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(" Options ").clicked() { open_options = true; }
-                    if ui.button(" Actualiser ").clicked() { self.refresh_projects(); }
-                    let theme_label = if self.settings.dark_mode { " 🌞 " } else { " 🌙 "  };
-
-
-
-
-                    if ui.button(theme_label).clicked() { toggle_dark_mode = true; }
-                });
-            });
             ui.add_space(14.0);
             let total_hours: u32 = self.projects.iter().map(tracked_hours).sum();
             let worked_value: f64 = self.projects.iter().map(worked_valuation).sum();
@@ -856,11 +1377,25 @@ impl eframe::App for TrackerApp {
 
                             // --- Titre du projet avec flèche vectorielle dynamique ---
                             let display_text = format!("      {}", project.name);
+                            let title_is_hovered = self.hovered_project == Some(project.id);
                             let project_title = ui.add(
-                                egui::Label::new(egui::RichText::new(display_text).size(16.0).strong())
+                                egui::Label::new(
+                                    egui::RichText::new(display_text)
+                                        .size(if title_is_hovered { 17.0 } else { 16.0 })
+                                        .strong()
+                                        .color(if title_is_hovered {
+                                            egui::Color32::from_rgb(183, 146, 0)
+                                        } else {
+                                            foreground_color(self.settings.dark_mode)
+                                        }),
+                                )
                                     .truncate()
                                     .sense(egui::Sense::click()),
                             );
+                            let title_is_pointed = project_title.hovered();
+                            if title_is_pointed {
+                                hovered_project = Some(project.id);
+                            }
 
                             let rect = project_title.rect;
                             let arrow_center = egui::pos2(rect.min.x + 10.0, rect.center().y);
@@ -868,7 +1403,7 @@ impl eframe::App for TrackerApp {
                             // Utilisation du champ correct de votre TrackerApp
                             let is_open = self.expanded_project == Some(project.id);
 
-                            let triangle_points = if is_open {
+                            let triangle_points = if is_open || title_is_pointed {
 
                                 vec![
                                     arrow_center + egui::vec2(-4.0, -2.0),
@@ -914,26 +1449,71 @@ impl eframe::App for TrackerApp {
                                 draw_project_hourly_rate(ui, hourly_rate, self.settings.dark_mode);
                             });
                             columns[3].with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let delete_fill = if self.settings.dark_mode {
-                                    egui::Color32::from_rgb(91, 48, 52)
-                                } else {
-                                    egui::Color32::from_rgb(255, 230, 230)
-                                };
-                                if ui.add(egui::Button::new(" Supprimer ").fill(delete_fill)).clicked() {
+                                let delete = icon_action_button(ui, "Supprimer le projet", 34.0);
+                                draw_trash_icon(ui.painter(), delete.rect, ui.visuals().error_fg_color);
+                                if delete.clicked() {
                                     delete_request = Some((project.id, project.name.clone()));
                                 }
-                                if ui.button(" Modifier ").clicked() {
+                                let edit = icon_action_button(ui, "Modifier le projet", 34.0);
+                                draw_edit_icon(
+                                    ui.painter(),
+                                    edit.rect,
+                                    foreground_color(self.settings.dark_mode),
+                                    ui.visuals().widgets.inactive.bg_fill,
+                                );
+                                if edit.clicked() {
                                     edit_request = Some(EditProject {
                                         id: project.id,
                                         name: project.name.clone(),
                                         valuation: format_number(project.valuation),
                                     });
                                 }
+                                let notes_tooltip = if project.notes.is_empty() {
+                                    "Ajouter des commentaires"
+                                } else {
+                                    "Modifier les commentaires"
+                                };
+                                let notes = icon_action_button(ui, notes_tooltip, 34.0);
+                                draw_comment_icon(
+                                    ui.painter(),
+                                    notes.rect,
+                                    foreground_color(self.settings.dark_mode),
+                                );
+                                if notes.clicked() {
+                                    notes_request = Some(EditProjectNotes {
+                                        id: project.id,
+                                        project_name: project.name.clone(),
+                                        notes: project.notes.clone(),
+                                    });
+                                }
                                 if !has_sub_missions {
-                                     if ui.add(egui::Button::new("+ 1 h").fill(egui::Color32::from_rgb(183, 146, 0))).clicked() { project_action = Some((project.id, None, 1)); }
-                                  if ui.add_enabled(project.hours > 0, egui::Button::new("− 1 h")).clicked() { project_action = Some((project.id, None, -1)); }
-
-
+                                    let plus = ui
+                                        .add(
+                                            egui::Button::new("")
+                                                .fill(egui::Color32::from_rgb(183, 146, 0))
+                                                .min_size(egui::vec2(34.0, 34.0)),
+                                        )
+                                        .on_hover_text("Ajouter une heure");
+                                    draw_plus_minus_icon(ui.painter(), plus.rect, true, egui::Color32::WHITE);
+                                    if plus.clicked() {
+                                        project_action = Some((project.id, None, 1));
+                                    }
+                                    let minus = ui
+                                        .add_enabled(
+                                            project.hours > 0,
+                                            egui::Button::new("")
+                                                .min_size(egui::vec2(34.0, 34.0)),
+                                        )
+                                        .on_hover_text("Retirer une heure");
+                                    draw_plus_minus_icon(
+                                        ui.painter(),
+                                        minus.rect,
+                                        false,
+                                        foreground_color(self.settings.dark_mode),
+                                    );
+                                    if minus.clicked() {
+                                        project_action = Some((project.id, None, -1));
+                                    }
                                 }
                             });
                         });
@@ -994,13 +1574,45 @@ impl eframe::App for TrackerApp {
 
                                             // Colonne 5 : Boutons d'action (-1h, +1h, Retirer)
                                             ui.horizontal(|ui| {
-                                                if ui.add_enabled(mission.hours > 0, egui::Button::new("− 1 h")).clicked() {
+                                                let minus = ui
+                                                    .add_enabled(
+                                                        mission.hours > 0,
+                                                        egui::Button::new("")
+                                                            .min_size(egui::vec2(30.0, 30.0)),
+                                                    )
+                                                    .on_hover_text("Retirer une heure");
+                                                draw_plus_minus_icon(
+                                                    ui.painter(),
+                                                    minus.rect,
+                                                    false,
+                                                    foreground_color(self.settings.dark_mode),
+                                                );
+                                                if minus.clicked() {
                                                     project_action = Some((project.id, Some(mission.stage.clone()), -1));
                                                 }
-                                                if ui.add(egui::Button::new("+ 1 h").fill(egui::Color32::from_rgb(183, 146, 0))).clicked() {
+                                                let plus = ui
+                                                    .add(
+                                                        egui::Button::new("")
+                                                            .fill(egui::Color32::from_rgb(183, 146, 0))
+                                                            .min_size(egui::vec2(30.0, 30.0)),
+                                                    )
+                                                    .on_hover_text("Ajouter une heure");
+                                                draw_plus_minus_icon(
+                                                    ui.painter(),
+                                                    plus.rect,
+                                                    true,
+                                                    egui::Color32::WHITE,
+                                                );
+                                                if plus.clicked() {
                                                     project_action = Some((project.id, Some(mission.stage.clone()), 1));
                                                 }
-                                                if ui.small_button(" Retirer ").clicked() {
+                                                let remove = icon_action_button(ui, "Retirer la mission", 30.0);
+                                                draw_trash_icon(
+                                                    ui.painter(),
+                                                    remove.rect,
+                                                    ui.visuals().error_fg_color,
+                                                );
+                                                if remove.clicked() {
                                                     remove_sub_mission = Some((project.id, mission.stage.clone()));
                                                 }
                                             });
@@ -1040,7 +1652,13 @@ impl eframe::App for TrackerApp {
                 ui.label(egui::RichText::new(text).color(color));
             }
         });
-
+        if hovered_project.is_some() {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if self.hovered_project != hovered_project {
+            self.hovered_project = hovered_project;
+            ctx.request_repaint();
+        }
         if toggle_dark_mode {
             let updated_settings = Settings {
                 dark_mode: !self.settings.dark_mode,
@@ -1060,7 +1678,12 @@ impl eframe::App for TrackerApp {
             self.options_path = self.settings.data_path.clone();
             self.options_refresh = self.settings.refresh_seconds.to_string();
             self.options_sort_descending = self.settings.sort_descending;
+            self.options_path_dirty = false;
+            self.options_message = None;
             self.options_open = true;
+        }
+        if open_about {
+            self.about_open = true;
         }
         if add_requested {
             if let Some(value) = parse_euros(&self.new_valuation) {
@@ -1132,6 +1755,9 @@ impl eframe::App for TrackerApp {
         if let Some(request) = edit_request {
             self.editing_project = Some(request);
         }
+        if let Some(request) = notes_request {
+            self.editing_project_notes = Some(request);
+        }
         if let Some(request) = delete_request {
             self.pending_delete = Some(request);
         }
@@ -1139,8 +1765,10 @@ impl eframe::App for TrackerApp {
             let mut confirm = false;
             let mut cancel = false;
             egui::Window::new("Confirmer la suppression")
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
                 .resizable(false)
+                .frame(popup_frame(ctx))
                 .show(ctx, |ui| {
                     ui.add_space(8.0);
                     ui.label(format!("Supprimer « {name} » définitivement ?"));
@@ -1165,8 +1793,10 @@ impl eframe::App for TrackerApp {
             let mut confirm = false;
             let mut cancel = false;
             egui::Window::new("Confirmer le retrait")
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
                 .resizable(false)
+                .frame(popup_frame(ctx))
                 .show(ctx, |ui| {
                     ui.add_space(8.0);
                     ui.label(format!("Retirer la mission « {stage} » de ce projet ?"));
@@ -1195,8 +1825,17 @@ impl eframe::App for TrackerApp {
         if self.editing_project.is_some() {
             self.draw_edit_project(ctx);
         }
+        if self.editing_project_notes.is_some() {
+            self.draw_edit_project_notes(ctx);
+        }
         if self.options_open {
             self.draw_options(ctx);
+        }
+        if self.about_open {
+            self.draw_about(ctx);
+        }
+        if self.update_check_receiver.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
         }
         if !self.options_open {
             let wait = Duration::from_secs(self.settings.refresh_seconds)
@@ -1207,89 +1846,89 @@ impl eframe::App for TrackerApp {
 }
 
 impl TrackerApp {
-    fn draw_edit_project(&mut self, ctx: &egui::Context) {
-        // Fenêtre modale locale permettant de modifier le nom et la valeur d'un projet.
-        let mut save = None;
-        let mut cancel = false;
-        let mut open = true;
-        {
-            let Some(project) = self.editing_project.as_mut() else {
-                return;
-            };
-            egui::Window::new("Modifier un projet")
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label("Nom du projet");
-                    ui.add(egui::TextEdit::singleline(&mut project.name).desired_width(300.0));
-                    ui.add_space(8.0);
-                    ui.label("Valeur (€)");
-                    ui.add(egui::TextEdit::singleline(&mut project.valuation).desired_width(140.0));
-                    let valid = !project.name.trim().is_empty()
-                        && parse_euros(&project.valuation).is_some();
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Annuler").clicked() {
-                            cancel = true;
-                        }
-                        if ui
-                            .add_enabled(valid, egui::Button::new(" Enregistrer "))
-                            .clicked()
-                        {
-                            if let Some(value) = parse_euros(&project.valuation) {
-                                save = Some((project.id, project.name.trim().to_owned(), value));
-                            }
-                        }
-                    });
-                });
-        }
-        if let Some((id, name, valuation)) = save {
-            self.update_project(id, move |project| {
-                project.name = name;
-                project.valuation = valuation;
-                Ok(())
-            });
-            self.editing_project = None;
-        } else if cancel || !open {
-            self.editing_project = None;
-        }
-    }
-
     fn draw_options(&mut self, ctx: &egui::Context) {
         let mut open = self.options_open;
-        let mut close_requested = false;
-        egui::Window::new("Options du suivi")
+        let mut apply_path = false;
+        let mut save_live_options = false;
+        egui::Window::new("Options")
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .default_width(560.0)
+            .frame(popup_frame(ctx))
             .show(ctx, |ui| {
                 ui.label(egui::RichText::new("FICHIER DE DONNÉES PARTAGÉ").size(11.0).strong().color(egui::Color32::from_rgb(183, 146, 0)));
                 ui.add_space(6.0);
                 ui.label("Chemin SMB vers le fichier XML");
-                ui.add(egui::TextEdit::singleline(&mut self.options_path).hint_text(r"\\NAS\Partage\projets.xml").desired_width(f32::INFINITY));
+                let path_response = ui.add(egui::TextEdit::singleline(&mut self.options_path).hint_text(r"\\NAS\Partage\projets.xml").desired_width(f32::INFINITY));
+                if path_response.changed() {
+                    self.options_path_dirty = true;
+                }
+                let enter_pressed = path_response.has_focus()
+                    && ctx.input(|input| input.key_pressed(egui::Key::Enter));
+                if self.options_path_dirty && (path_response.lost_focus() || enter_pressed) {
+                    self.options_path_dirty = false;
+                    apply_path = true;
+                }
                 ui.label(egui::RichText::new(r"Exemple Windows : \\NAS\Partage\projets.xml · tous les utilisateurs doivent pouvoir lire et modifier le fichier.").size(11.0).color(egui::Color32::from_gray(160)));
+                ui.label(egui::RichText::new("Le chemin est appliqué lorsque vous quittez ce champ.").size(10.0).color(egui::Color32::from_gray(145)));
                 ui.add_space(14.0);
                 ui.label(egui::RichText::new("ACTUALISATION AUTOMATIQUE").size(11.0).strong().color(egui::Color32::from_rgb(183, 146, 0)));
                 ui.horizontal(|ui| {
                     ui.label("Toutes les");
-                    ui.add(egui::TextEdit::singleline(&mut self.options_refresh).desired_width(70.0));
+                    let refresh_response = ui.add(egui::TextEdit::singleline(&mut self.options_refresh).desired_width(70.0));
                     ui.label("secondes (de 5 à 3600 ; valeur par défaut : 30).");
+                    if refresh_response.changed()
+                        && self
+                            .options_refresh
+                            .trim()
+                            .parse::<u64>()
+                            .is_ok_and(valid_refresh)
+                    {
+                        save_live_options = true;
+                    }
+                    if refresh_response.lost_focus()
+                        && !self
+                            .options_refresh
+                            .trim()
+                            .parse::<u64>()
+                            .is_ok_and(valid_refresh)
+                    {
+                        self.options_message = Some((
+                            "La fréquence doit être un nombre de secondes entre 5 et 3600."
+                                .to_owned(),
+                            true,
+                        ));
+                    }
                 });
                 ui.add_space(14.0);
                 ui.label(egui::RichText::new("ORDRE DES PROJETS").size(11.0).strong().color(egui::Color32::from_rgb(183, 146, 0)));
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut self.options_sort_descending, false, "Ascendant (A à Z)");
-                    ui.radio_value(&mut self.options_sort_descending, true, "Descendant (Z à A)");
+                    let ascending = ui.radio_value(&mut self.options_sort_descending, false, "Ascendant (A à Z)");
+                    let descending = ui.radio_value(&mut self.options_sort_descending, true, "Descendant (Z à A)");
+                    if ascending.changed() || descending.changed() {
+                        save_live_options = true;
+                    }
                 });
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Annuler").clicked() { close_requested = true; }
-                    if ui.button(egui::RichText::new(" Enregistrer ").strong()).clicked() { self.apply_options(); }
-                });
+                if let Some((message, is_error)) = &self.options_message {
+                    ui.add_space(12.0);
+                    ui.label(
+                        egui::RichText::new(message).color(if *is_error {
+                            egui::Color32::from_rgb(238, 154, 137)
+                        } else {
+                            egui::Color32::from_rgb(150, 203, 169)
+                        }),
+                    );
+                }
             });
-        self.options_open = open && self.options_open && !close_requested;
+        if save_live_options {
+            self.save_live_options();
+        }
+        if apply_path {
+            self.apply_options();
+        }
+        self.options_open = open && self.options_open;
     }
 }
 
@@ -1308,6 +1947,32 @@ fn format_number(value: f64) -> String {
 }
 fn format_rate(value: f64) -> String {
     format!("{} €/h", format_number(value))
+}
+
+fn check_latest_release() -> Result<String, String> {
+    let release = reqwest::blocking::Client::builder()
+        .user_agent(concat!("HoroDahDah/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|error| error.to_string())?
+        .get("https://api.github.com/repos/Gegarf/HoroDahDah/releases/latest")
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .and_then(|response| response.json::<GitHubRelease>())
+        .map_err(|error| error.to_string())?;
+    let latest = semver::Version::parse(release.tag_name.trim_start_matches('v'))
+        .map_err(|error| format!("version publiée invalide : {error}"))?;
+    let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+        .expect("la version définie dans Cargo.toml doit être valide");
+    Ok(match latest.cmp(&current) {
+        std::cmp::Ordering::Greater => {
+            format!("Une mise à jour est disponible : version {latest}.")
+        }
+        std::cmp::Ordering::Equal => "HoroDahDah est à jour.".to_owned(),
+        std::cmp::Ordering::Less => {
+            format!("Cette installation est plus récente que la version publiée ({latest}).")
+        }
+    })
 }
 
 fn summary_card(ui: &mut egui::Ui, label: &str, value: &str, detail: &str, rate_is_low: bool) {
@@ -1354,6 +2019,38 @@ fn summary_card(ui: &mut egui::Ui, label: &str, value: &str, detail: &str, rate_
                     .color(egui::Color32::from_gray(145)),
             );
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projects_without_notes_remain_compatible() {
+        let projects = parse_xml(
+            "<projets><projet><id>1</id><nom>Projet</nom><valorisation>100</valorisation><heures>2</heures></projet></projets>",
+        )
+        .unwrap();
+
+        assert_eq!(projects[0].notes, "");
+    }
+
+    #[test]
+    fn project_notes_round_trip_through_xml() {
+        let notes = "Repérage & conception\nÀ finaliser";
+        let xml = quick_xml::se::to_string(&ProjectStore {
+            projects: vec![Project {
+                id: 1,
+                name: "Projet".to_owned(),
+                notes: notes.to_owned(),
+                ..Project::default()
+            }],
+        })
+        .unwrap();
+
+        let projects = parse_xml(&xml).unwrap();
+        assert_eq!(projects[0].notes, notes);
+    }
 }
 
 // Configure la fenêtre native, installe la police et lance l'application egui.
