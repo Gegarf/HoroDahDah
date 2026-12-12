@@ -722,8 +722,8 @@ impl TrackerApp {
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .open(&mut open)
                 .collapsible(false)
-                .resizable(true)
-                .default_width(460.0)
+                .resizable([true, true])
+                .default_size(egui::vec2(460.0, 380.0))
                 .frame(popup_frame(ctx))
                 .show(ctx, |ui| {
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -734,7 +734,9 @@ impl TrackerApp {
                             self.settings.dark_mode,
                         );
                         popup_section(ui, "COMMENTAIRES");
-                        let response = ui.add(
+                        let editor_height = (ui.available_height() - 32.0).max(140.0);
+                        let response = ui.add_sized(
+                            egui::vec2(ui.available_width(), editor_height),
                             egui::TextEdit::multiline(&mut notes.notes)
                                 .desired_rows(7)
                                 .desired_width(f32::INFINITY)
