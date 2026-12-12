@@ -87,7 +87,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             data_path: "projets.xml".to_owned(),
-            refresh_seconds: 30,
+            refresh_seconds: 5,
             dark_mode: false,
             sort_descending: false,
         }
@@ -120,7 +120,7 @@ struct TrackerApp {
     settings: Settings,
     settings_path: PathBuf,
     options_path: String,
-    options_refresh: String,
+    options_refresh: u64,
     options_sort_descending: bool,
     options_path_dirty: bool,
     options_open: bool,
@@ -196,7 +196,7 @@ impl TrackerApp {
             }
         }
         let options_path = settings.data_path.clone();
-        let options_refresh = settings.refresh_seconds.to_string();
+        let options_refresh = settings.refresh_seconds;
         let options_sort_descending = settings.sort_descending;
         Self {
             projects,
@@ -249,6 +249,19 @@ impl TrackerApp {
     }
 
     fn update_project(&mut self, id: u64, change: impl FnOnce(&mut Project) -> Result<(), String>) {
+        self.update_project_with_feedback(id, change, true);
+    }
+
+    fn update_project_live(&mut self, id: u64, change: impl FnOnce(&mut Project) -> Result<(), String>) {
+        self.update_project_with_feedback(id, change, false);
+    }
+
+    fn update_project_with_feedback(
+        &mut self,
+        id: u64,
+        change: impl FnOnce(&mut Project) -> Result<(), String>,
+        show_success: bool,
+    ) {
         let path = PathBuf::from(&self.settings.data_path);
         // Cette opération lit, modifie puis réécrit intégralement le fichier XML partagé.
         match update_projects(&path, |projects| {
@@ -262,10 +275,12 @@ impl TrackerApp {
             Ok(projects) => {
                 self.projects = projects;
                 self.last_refresh = Instant::now();
-                self.message = Some((
-                    "Modification enregistrée dans le fichier partagé.".into(),
-                    false,
-                ));
+                if show_success {
+                    self.message = Some((
+                        "Modification enregistrée dans le fichier partagé.".into(),
+                        false,
+                    ));
+                }
             }
             Err(error) => self.show_message(format!("Modification impossible : {error}"), true),
         }
@@ -331,16 +346,7 @@ impl TrackerApp {
             ));
             return;
         }
-        let refresh_seconds = match self.options_refresh.trim().parse::<u64>() {
-            Ok(seconds) if valid_refresh(seconds) => seconds,
-            _ => {
-                self.options_message = Some((
-                    "La fréquence doit être un nombre de secondes entre 5 et 3600.".to_owned(),
-                    true,
-                ));
-                return;
-            }
-        };
+        let refresh_seconds = self.options_refresh;
         let path = PathBuf::from(data_path);
         let new_projects = match read_projects(&path) {
             Ok(projects) => projects,
@@ -382,10 +388,7 @@ impl TrackerApp {
     }
 
     fn save_live_options(&mut self) {
-        let refresh_seconds = match self.options_refresh.trim().parse::<u64>() {
-            Ok(seconds) if valid_refresh(seconds) => seconds,
-            _ => self.settings.refresh_seconds,
-        };
+        let refresh_seconds = self.options_refresh;
         let updated_settings = Settings {
             data_path: self.settings.data_path.clone(),
             refresh_seconds,
@@ -445,37 +448,76 @@ impl TrackerApp {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_width(420.0)
+            .default_width(440.0)
             .frame(popup_frame(ctx))
             .show(ctx, |ui| {
-                ui.label(egui::RichText::new("HoroDahDah").size(18.0).strong());
-                ui.add_space(8.0);
-                ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                ui.add_space(8.0);
-                let checking = self.update_check_receiver.is_some();
-                if ui
-                    .add_enabled(
-                        !checking,
-                        egui::Button::new("Vérifier les mises à jour")
-                            .fill(egui::Color32::from_rgb(183, 146, 0)),
-                    )
-                    .clicked()
-                {
-                    self.check_for_updates();
-                }
-                if let Some(status) = &self.update_status {
-                    ui.add_space(5.0);
-                    ui.label(status);
-                }
-                ui.add_space(10.0);
-                ui.hyperlink_to("Projet sur GitHub", "https://github.com/Gegarf/HoroDahDah");
+                ui.set_min_width(380.0);
+                ui.vertical_centered(|ui| {
+                    let (icon_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::hover());
+                    draw_about_icon(
+                        ui.painter(),
+                        icon_rect,
+                        egui::Color32::from_rgb(183, 146, 0),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("HoroDahDah")
+                            .size(25.0)
+                            .strong()
+                            .color(foreground_color(self.settings.dark_mode)),
+                    );
+                    ui.add_space(3.0);
+                    ui.label(
+                        egui::RichText::new("Votre suivi de projets, simplement.")
+                            .size(13.0)
+                            .color(egui::Color32::from_gray(145)),
+                    );
+                    ui.add_space(16.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(format!("VERSION {}", env!("CARGO_PKG_VERSION")))
+                            .size(11.0)
+                            .strong()
+                            .color(egui::Color32::from_rgb(183, 146, 0)),
+                    );
+                    ui.add_space(14.0);
+                    let checking = self.update_check_receiver.is_some();
+                    let button_label = if checking {
+                        "Vérification en cours…"
+                    } else {
+                        "Vérifier les mises à jour"
+                    };
+                    if ui
+                        .add_enabled(
+                            !checking,
+                            egui::Button::new(button_label)
+                                .fill(egui::Color32::from_rgb(183, 146, 0))
+                                .min_size(egui::vec2(250.0, 38.0)),
+                        )
+                        .clicked()
+                    {
+                        self.check_for_updates();
+                    }
+                    if let Some(status) = &self.update_status {
+                        ui.add_space(8.0);
+                        ui.label(status);
+                    }
+                    ui.add_space(14.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    ui.hyperlink_to(
+                        "Découvrir le projet sur GitHub",
+                        "https://github.com/Gegarf/HoroDahDah",
+                    );
+                });
             });
         self.about_open = open;
     }
 
     fn draw_edit_project(&mut self, ctx: &egui::Context) {
-        let mut save = None;
-        let mut cancel = false;
+        let mut project_change = None;
         let mut open = true;
         {
             let Some(project) = self.editing_project.as_mut() else {
@@ -485,48 +527,70 @@ impl TrackerApp {
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .open(&mut open)
                 .collapsible(false)
-                .resizable(true)
-                .default_width(380.0)
+                .resizable(false)
+                .default_width(420.0)
                 .frame(popup_frame(ctx))
                 .show(ctx, |ui| {
-                    ui.label("Nom du projet");
-                    ui.add(egui::TextEdit::singleline(&mut project.name).desired_width(300.0));
-                    ui.add_space(8.0);
-                    ui.label("Valeur (€)");
-                    ui.add(egui::TextEdit::singleline(&mut project.valuation).desired_width(140.0));
-                    let valid = !project.name.trim().is_empty()
-                        && parse_euros(&project.valuation).is_some();
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Annuler").clicked() {
-                            cancel = true;
-                        }
-                        if ui
-                            .add_enabled(valid, egui::Button::new(" Enregistrer "))
-                            .clicked()
-                        {
-                            if let Some(value) = parse_euros(&project.valuation) {
-                                save = Some((project.id, project.name.trim().to_owned(), value));
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        popup_heading(
+                            ui,
+                            "Modifier le projet",
+                            "Ajustez les informations principales du projet.",
+                            self.settings.dark_mode,
+                        );
+                        popup_section(ui, "INFORMATIONS DU PROJET");
+                        ui.label(egui::RichText::new("Nom du projet").strong());
+                        let name_response = ui.add(
+                            egui::TextEdit::singleline(&mut project.name)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.add_space(10.0);
+                        ui.label(egui::RichText::new("Valeur du projet (€)").strong());
+                        let valuation_response = ui.add(
+                            egui::TextEdit::singleline(&mut project.valuation)
+                                .desired_width(140.0),
+                        );
+                        if name_response.changed() || valuation_response.changed() {
+                            if let Some(value) = parse_euros(&project.valuation)
+                                && !project.name.trim().is_empty()
+                            {
+                                project_change =
+                                    Some((project.id, project.name.trim().to_owned(), value));
+                            } else {
+                                ui.add_space(8.0);
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Saisissez un nom et une valeur valide pour appliquer les changements.",
+                                    )
+                                    .color(egui::Color32::from_rgb(210, 70, 70)),
+                                );
                             }
                         }
+                        ui.add_space(10.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new("Les modifications valides sont enregistrées automatiquement.")
+                                .size(11.0)
+                                .color(egui::Color32::from_gray(145)),
+                        );
                     });
                 });
         }
-        if let Some((id, name, valuation)) = save {
-            self.update_project(id, move |project| {
+        if let Some((id, name, valuation)) = project_change {
+            self.update_project_live(id, move |project| {
                 project.name = name;
                 project.valuation = valuation;
                 Ok(())
             });
-            self.editing_project = None;
-        } else if cancel || !open {
+        }
+        if !open {
             self.editing_project = None;
         }
     }
 
     fn draw_edit_project_notes(&mut self, ctx: &egui::Context) {
-        let mut save = None;
-        let mut cancel = false;
+        let mut notes_change = None;
         let mut open = true;
         {
             let Some(notes) = self.editing_project_notes.as_mut() else {
@@ -537,34 +601,44 @@ impl TrackerApp {
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(true)
-                .default_width(420.0)
+                .default_width(460.0)
                 .frame(popup_frame(ctx))
                 .show(ctx, |ui| {
-                    ui.label("Commentaires du projet");
-                    ui.add(
-                        egui::TextEdit::multiline(&mut notes.notes)
-                            .desired_rows(7)
-                            .desired_width(f32::INFINITY)
-                            .hint_text("Écrivez vos commentaires ici…"),
-                    );
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Annuler").clicked() {
-                            cancel = true;
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        popup_heading(
+                            ui,
+                            "Notes du projet",
+                            &format!("Projet : {}", notes.project_name),
+                            self.settings.dark_mode,
+                        );
+                        popup_section(ui, "COMMENTAIRES");
+                        let response = ui.add(
+                            egui::TextEdit::multiline(&mut notes.notes)
+                                .desired_rows(7)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("Écrivez vos commentaires ici…"),
+                        );
+                        if response.changed() {
+                            notes_change = Some((notes.id, notes.notes.clone()));
                         }
-                        if ui.button("Enregistrer").clicked() {
-                            save = Some((notes.id, notes.notes.clone()));
-                        }
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "Les commentaires sont enregistrés automatiquement.",
+                            )
+                            .size(11.0)
+                            .color(egui::Color32::from_gray(145)),
+                        );
                     });
                 });
         }
-        if let Some((id, notes)) = save {
-            self.update_project(id, move |project| {
+        if let Some((id, notes)) = notes_change {
+            self.update_project_live(id, move |project| {
                 project.notes = notes;
                 Ok(())
             });
-            self.editing_project_notes = None;
-        } else if cancel || !open {
+        }
+        if !open {
             self.editing_project_notes = None;
         }
     }
@@ -771,6 +845,34 @@ fn popup_frame(ctx: &egui::Context) -> egui::Frame {
         .rounding(visuals.window_rounding)
         .inner_margin(egui::Margin::same(16.0))
         .shadow(visuals.window_shadow)
+}
+
+fn popup_heading(ui: &mut egui::Ui, title: &str, subtitle: &str, dark_mode: bool) {
+    ui.label(
+        egui::RichText::new(title)
+            .size(22.0)
+            .strong()
+            .color(foreground_color(dark_mode)),
+    );
+    ui.add_space(3.0);
+    ui.label(
+        egui::RichText::new(subtitle)
+            .size(12.0)
+            .color(egui::Color32::from_gray(145)),
+    );
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(10.0);
+}
+
+fn popup_section(ui: &mut egui::Ui, title: &str) {
+    ui.label(
+        egui::RichText::new(title)
+            .size(11.0)
+            .strong()
+            .color(egui::Color32::from_rgb(183, 146, 0)),
+    );
+    ui.add_space(8.0);
 }
 
 fn install_calibri_font(ctx: &egui::Context) {
@@ -1132,7 +1234,7 @@ fn is_below_hourly_rate(rate: f64) -> bool {
 }
 
 fn valid_refresh(seconds: u64) -> bool {
-    (5..=3600).contains(&seconds)
+    (1..=60).contains(&seconds)
 }
 
 // Décode le fichier XML partagé et attribue un identifiant aux anciens projets sans identifiant.
@@ -1378,20 +1480,28 @@ impl eframe::App for TrackerApp {
                             // --- Titre du projet avec flèche vectorielle dynamique ---
                             let display_text = format!("      {}", project.name);
                             let title_is_hovered = self.hovered_project == Some(project.id);
-                            let project_title = ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(display_text)
-                                        .size(if title_is_hovered { 17.0 } else { 16.0 })
-                                        .strong()
-                                        .color(if title_is_hovered {
-                                            egui::Color32::from_rgb(183, 146, 0)
-                                        } else {
-                                            foreground_color(self.settings.dark_mode)
-                                        }),
+                            let project_title = ui
+                                .allocate_ui_with_layout(
+                                    egui::vec2(ui.available_width(), 24.0),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(display_text)
+                                                    .size(if title_is_hovered { 17.0 } else { 16.0 })
+                                                    .strong()
+                                                    .color(if title_is_hovered {
+                                                        egui::Color32::from_rgb(183, 146, 0)
+                                                    } else {
+                                                        foreground_color(self.settings.dark_mode)
+                                                    }),
+                                            )
+                                            .truncate()
+                                            .sense(egui::Sense::click()),
+                                        )
+                                    },
                                 )
-                                    .truncate()
-                                    .sense(egui::Sense::click()),
-                            );
+                                .inner;
                             let title_is_pointed = project_title.hovered();
                             if title_is_pointed {
                                 hovered_project = Some(project.id);
@@ -1676,7 +1786,7 @@ impl eframe::App for TrackerApp {
         }
         if open_options {
             self.options_path = self.settings.data_path.clone();
-            self.options_refresh = self.settings.refresh_seconds.to_string();
+            self.options_refresh = self.settings.refresh_seconds;
             self.options_sort_descending = self.settings.sort_descending;
             self.options_path_dirty = false;
             self.options_message = None;
@@ -1763,21 +1873,42 @@ impl eframe::App for TrackerApp {
         }
         if let Some((id, name)) = self.pending_delete.clone() {
             let mut confirm = false;
-            let mut cancel = false;
+            let mut open = true;
             egui::Window::new("Confirmer la suppression")
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .frame(popup_frame(ctx))
                 .show(ctx, |ui| {
-                    ui.add_space(8.0);
-                    ui.label(format!("Supprimer « {name} » définitivement ?"));
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(" Annuler ").clicked() {
-                            cancel = true;
-                        }
-                        if ui.button(" Supprimer définitivement ").clicked() {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("Suppression définitive")
+                                .size(18.0)
+                                .strong()
+                                .color(egui::Color32::from_rgb(190, 45, 45)),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(format!("Le projet « {name} » et ses missions seront supprimés."));
+                        ui.label(
+                            egui::RichText::new("Cette action est irréversible.")
+                                .size(11.0)
+                                .color(egui::Color32::from_gray(145)),
+                        );
+                        ui.add_space(16.0);
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new("Supprimer définitivement")
+                                        .strong()
+                                        .color(egui::Color32::WHITE),
+                                )
+                                .fill(egui::Color32::from_rgb(190, 45, 45))
+                                .min_size(egui::vec2(210.0, 40.0)),
+                            )
+                            .clicked()
+                        {
                             confirm = true;
                         }
                     });
@@ -1785,27 +1916,48 @@ impl eframe::App for TrackerApp {
             if confirm {
                 self.pending_delete = None;
                 self.remove_project(id);
-            } else if cancel {
+            } else if !open {
                 self.pending_delete = None;
             }
         }
         if let Some((project_id, stage)) = self.pending_mission_removal.clone() {
             let mut confirm = false;
-            let mut cancel = false;
+            let mut open = true;
             egui::Window::new("Confirmer le retrait")
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .frame(popup_frame(ctx))
                 .show(ctx, |ui| {
-                    ui.add_space(8.0);
-                    ui.label(format!("Retirer la mission « {stage} » de ce projet ?"));
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Annuler").clicked() {
-                            cancel = true;
-                        }
-                        if ui.button("Retirer la mission").clicked() {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("Retrait de la mission")
+                                .size(18.0)
+                                .strong()
+                                .color(egui::Color32::from_rgb(190, 45, 45)),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(format!("Retirer la mission « {stage} » de ce projet ?"));
+                        ui.label(
+                            egui::RichText::new("Cette action est irréversible.")
+                                .size(11.0)
+                                .color(egui::Color32::from_gray(145)),
+                        );
+                        ui.add_space(16.0);
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new("Retirer la mission")
+                                        .strong()
+                                        .color(egui::Color32::WHITE),
+                                )
+                                .fill(egui::Color32::from_rgb(190, 45, 45))
+                                .min_size(egui::vec2(210.0, 40.0)),
+                            )
+                            .clicked()
+                        {
                             confirm = true;
                         }
                     });
@@ -1818,7 +1970,7 @@ impl eframe::App for TrackerApp {
                         .retain(|mission| mission.stage != stage);
                     Ok(())
                 });
-            } else if cancel {
+            } else if !open {
                 self.pending_mission_removal = None;
             }
         }
@@ -1858,69 +2010,80 @@ impl TrackerApp {
             .default_width(560.0)
             .frame(popup_frame(ctx))
             .show(ctx, |ui| {
-                ui.label(egui::RichText::new("FICHIER DE DONNÉES PARTAGÉ").size(11.0).strong().color(egui::Color32::from_rgb(183, 146, 0)));
-                ui.add_space(6.0);
-                ui.label("Chemin SMB vers le fichier XML");
-                let path_response = ui.add(egui::TextEdit::singleline(&mut self.options_path).hint_text(r"\\NAS\Partage\projets.xml").desired_width(f32::INFINITY));
-                if path_response.changed() {
-                    self.options_path_dirty = true;
-                }
-                let enter_pressed = path_response.has_focus()
-                    && ctx.input(|input| input.key_pressed(egui::Key::Enter));
-                if self.options_path_dirty && (path_response.lost_focus() || enter_pressed) {
-                    self.options_path_dirty = false;
-                    apply_path = true;
-                }
-                ui.label(egui::RichText::new(r"Exemple Windows : \\NAS\Partage\projets.xml · tous les utilisateurs doivent pouvoir lire et modifier le fichier.").size(11.0).color(egui::Color32::from_gray(160)));
-                ui.label(egui::RichText::new("Le chemin est appliqué lorsque vous quittez ce champ.").size(10.0).color(egui::Color32::from_gray(145)));
-                ui.add_space(14.0);
-                ui.label(egui::RichText::new("ACTUALISATION AUTOMATIQUE").size(11.0).strong().color(egui::Color32::from_rgb(183, 146, 0)));
-                ui.horizontal(|ui| {
-                    ui.label("Toutes les");
-                    let refresh_response = ui.add(egui::TextEdit::singleline(&mut self.options_refresh).desired_width(70.0));
-                    ui.label("secondes (de 5 à 3600 ; valeur par défaut : 30).");
-                    if refresh_response.changed()
-                        && self
-                            .options_refresh
-                            .trim()
-                            .parse::<u64>()
-                            .is_ok_and(valid_refresh)
-                    {
-                        save_live_options = true;
-                    }
-                    if refresh_response.lost_focus()
-                        && !self
-                            .options_refresh
-                            .trim()
-                            .parse::<u64>()
-                            .is_ok_and(valid_refresh)
-                    {
-                        self.options_message = Some((
-                            "La fréquence doit être un nombre de secondes entre 5 et 3600."
-                                .to_owned(),
-                            true,
-                        ));
-                    }
-                });
-                ui.add_space(14.0);
-                ui.label(egui::RichText::new("ORDRE DES PROJETS").size(11.0).strong().color(egui::Color32::from_rgb(183, 146, 0)));
-                ui.horizontal(|ui| {
-                    let ascending = ui.radio_value(&mut self.options_sort_descending, false, "Ascendant (A à Z)");
-                    let descending = ui.radio_value(&mut self.options_sort_descending, true, "Descendant (Z à A)");
-                    if ascending.changed() || descending.changed() {
-                        save_live_options = true;
-                    }
-                });
-                if let Some((message, is_error)) = &self.options_message {
-                    ui.add_space(12.0);
-                    ui.label(
-                        egui::RichText::new(message).color(if *is_error {
-                            egui::Color32::from_rgb(238, 154, 137)
-                        } else {
-                            egui::Color32::from_rgb(150, 203, 169)
-                        }),
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    popup_heading(
+                        ui,
+                        "Préférences",
+                        "Personnalisez le partage et le comportement de l’application.",
+                        self.settings.dark_mode,
                     );
-                }
+                    popup_section(ui, "FICHIER DE DONNÉES PARTAGÉ");
+                    ui.label("Chemin SMB vers le fichier XML");
+                    let path_response = ui.add(egui::TextEdit::singleline(&mut self.options_path).hint_text(r"\\NAS\Partage\projets.xml").desired_width(f32::INFINITY));
+                    if path_response.changed() {
+                        self.options_path_dirty = true;
+                    }
+                    let enter_pressed = path_response.has_focus()
+                        && ctx.input(|input| input.key_pressed(egui::Key::Enter));
+                    if self.options_path_dirty && (path_response.lost_focus() || enter_pressed) {
+                        self.options_path_dirty = false;
+                        apply_path = true;
+                    }
+                    ui.label(egui::RichText::new("Le chemin est appliqué lorsque vous quittez ce champ.").size(10.0).color(egui::Color32::from_gray(145)));
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(10.0);
+                    popup_section(ui, "ACTUALISATION AUTOMATIQUE");
+                    ui.horizontal(|ui| {
+                        ui.label("Toutes les");
+                        ui.label(
+                            egui::RichText::new(format!("{} secondes", self.options_refresh))
+                                .strong()
+                                .color(egui::Color32::from_rgb(183, 146, 0)),
+                        );
+                        ui.label("— réglable de 1 à 60 secondes");
+                    });
+                    let refresh_response = ui
+                        .scope(|ui| {
+                            ui.spacing_mut().slider_width = ui.available_width();
+                            ui.add(
+                                egui::Slider::new(&mut self.options_refresh, 1..=60)
+                                    .show_value(false)
+                                    .step_by(1.0),
+                            )
+                        })
+                        .inner;
+                    if refresh_response.changed() {
+                        save_live_options = true;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("1 s").size(10.0).color(egui::Color32::from_gray(150)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new("60 s").size(10.0).color(egui::Color32::from_gray(150)));
+                        });
+                    });
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(10.0);
+                    popup_section(ui, "ORDRE DES PROJETS");
+                    ui.horizontal(|ui| {
+                        let ascending = ui.radio_value(&mut self.options_sort_descending, false, "Ascendant (A à Z)");
+                        let descending = ui.radio_value(&mut self.options_sort_descending, true, "Descendant (Z à A)");
+                        if ascending.changed() || descending.changed() {
+                            save_live_options = true;
+                        }
+                    });
+                    if let Some((message, is_error)) = &self.options_message {
+                        ui.add_space(12.0);
+                        ui.label(
+                            egui::RichText::new(message).color(if *is_error {
+                                egui::Color32::from_rgb(238, 154, 137)
+                            } else {
+                                egui::Color32::from_rgb(150, 203, 169)
+                            }),
+                        );
+                    }
+                });
             });
         if save_live_options {
             self.save_live_options();
@@ -2024,6 +2187,14 @@ fn summary_card(ui: &mut egui::Ui, label: &str, value: &str, detail: &str, rate_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_interval_is_limited_to_one_through_sixty_seconds() {
+        assert!(valid_refresh(1));
+        assert!(valid_refresh(60));
+        assert!(!valid_refresh(0));
+        assert!(!valid_refresh(61));
+    }
 
     #[test]
     fn projects_without_notes_remain_compatible() {
