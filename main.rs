@@ -2,6 +2,8 @@
 
 use eframe::egui;
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use std::process::Command;
 use std::{
     error::Error,
     fs, io,
@@ -70,6 +72,18 @@ struct ProjectStore {
 #[derive(Deserialize)]
 struct GitHubRelease {
     tag_name: String,
+    assets: Vec<GitHubReleaseAsset>,
+}
+
+#[derive(Deserialize)]
+struct GitHubReleaseAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+struct AvailableUpdate {
+    version: semver::Version,
+    download_url: String,
 }
 
 // Préférences enregistrées localement sur le poste de l'utilisateur.
@@ -126,8 +140,11 @@ struct TrackerApp {
     options_open: bool,
     options_message: Option<(String, bool)>,
     about_open: bool,
-    update_check_receiver: Option<Receiver<Result<String, String>>>,
+    update_check_receiver: Option<Receiver<Result<Option<AvailableUpdate>, String>>>,
+    update_download_receiver: Option<Receiver<Result<(), String>>>,
+    available_update: Option<AvailableUpdate>,
     update_status: Option<String>,
+    update_should_exit: bool,
     last_refresh: Instant,
 
     frame_count: u32,
@@ -217,7 +234,10 @@ impl TrackerApp {
             options_message: None,
             about_open: false,
             update_check_receiver: None,
+            update_download_receiver: None,
+            available_update: None,
             update_status: None,
+            update_should_exit: false,
             last_refresh: Instant::now(),
 
             frame_count: 0,
@@ -410,9 +430,10 @@ impl TrackerApp {
     }
 
     fn check_for_updates(&mut self) {
-        if self.update_check_receiver.is_some() {
+        if self.update_check_receiver.is_some() || self.update_download_receiver.is_some() {
             return;
         }
+        self.available_update = None;
         self.update_status = Some("Vérification en cours…".to_owned());
         let (sender, receiver) = mpsc::channel();
         self.update_check_receiver = Some(receiver);
@@ -425,12 +446,19 @@ impl TrackerApp {
     fn poll_update_check(&mut self) {
         let result = self.update_check_receiver.as_ref().map(Receiver::try_recv);
         match result {
-            Some(Ok(Ok(status))) => {
+            Some(Ok(Ok(Some(update)))) => {
                 self.update_check_receiver = None;
-                self.update_status = Some(status);
+                self.available_update = Some(update);
+                self.update_status = None;
+            }
+            Some(Ok(Ok(None))) => {
+                self.update_check_receiver = None;
+                self.available_update = None;
+                self.update_status = Some("✓ HoroDahDah est à jour.".to_owned());
             }
             Some(Ok(Err(error))) => {
                 self.update_check_receiver = None;
+                self.available_update = None;
                 self.update_status = Some(format!("Vérification impossible : {error}"));
             }
             Some(Err(TryRecvError::Disconnected)) => {
@@ -439,10 +467,54 @@ impl TrackerApp {
             }
             Some(Err(TryRecvError::Empty)) | None => {}
         }
+
+        let result = self
+            .update_download_receiver
+            .as_ref()
+            .map(Receiver::try_recv);
+        match result {
+            Some(Ok(Ok(()))) => {
+                self.update_download_receiver = None;
+                self.update_status =
+                    Some("Mise à jour téléchargée. Redémarrage pour l’installer…".to_owned());
+                self.update_should_exit = true;
+            }
+            Some(Ok(Err(error))) => {
+                self.update_download_receiver = None;
+                self.update_status = Some(format!("Échec de la mise à jour : {error}"));
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.update_download_receiver = None;
+                self.update_status =
+                    Some("Le téléchargement de la mise à jour a échoué.".to_owned());
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+    }
+
+    fn download_update(&mut self) {
+        if self.update_download_receiver.is_some() {
+            return;
+        }
+        let Some(download_url) = self
+            .available_update
+            .as_ref()
+            .map(|update| update.download_url.clone())
+        else {
+            return;
+        };
+        self.update_status = Some("Téléchargement de la mise à jour…".to_owned());
+        let (sender, receiver) = mpsc::channel();
+        self.update_download_receiver = Some(receiver);
+        thread::spawn(move || {
+            let result = download_and_install_update(&download_url);
+            let _ = sender.send(result);
+        });
     }
 
     fn draw_about(&mut self, ctx: &egui::Context) {
         let mut open = self.about_open;
+        let mut download_clicked = false;
         egui::Window::new("À propos de HoroDahDah")
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .open(&mut open)
@@ -484,25 +556,72 @@ impl TrackerApp {
                     );
                     ui.add_space(14.0);
                     let checking = self.update_check_receiver.is_some();
-                    let button_label = if checking {
-                        "Vérification en cours…"
-                    } else {
-                        "Vérifier les mises à jour"
-                    };
-                    if ui
-                        .add_enabled(
-                            !checking,
-                            egui::Button::new(button_label)
+                    let downloading = self.update_download_receiver.is_some();
+                    if let Some(update) = &self.available_update {
+                        ui.label(format!("La version {} est disponible.", update.version));
+                        download_clicked = ui
+                            .add_enabled(
+                                !downloading,
+                                egui::Button::new(if downloading {
+                                    "Téléchargement…"
+                                } else {
+                                    "Mise à jour"
+                                })
                                 .fill(egui::Color32::from_rgb(183, 146, 0))
                                 .min_size(egui::vec2(250.0, 38.0)),
-                        )
-                        .clicked()
-                    {
-                        self.check_for_updates();
+                            )
+                            .clicked();
+                    } else if checking {
+                        ui.add_enabled(
+                            false,
+                            egui::Button::new("Vérification en cours…")
+                                .min_size(egui::vec2(250.0, 38.0)),
+                        );
                     }
                     if let Some(status) = &self.update_status {
                         ui.add_space(8.0);
-                        ui.label(status);
+                        if let Some(message) = status.strip_prefix("✓ ") {
+                            let color = egui::Color32::from_rgb(90, 170, 110);
+                            let font_id =
+                                ui.style().text_styles[&egui::TextStyle::Body].clone();
+                            let text_width = ui.fonts(|fonts| {
+                                fonts
+                                    .layout_no_wrap(message.to_owned(), font_id, color)
+                                    .size()
+                                    .x
+                            });
+                            let left_padding = ((ui.available_width()
+                                - 16.0
+                                - ui.spacing().item_spacing.x
+                                - text_width)
+                                / 2.0)
+                                .max(0.0);
+                            ui.horizontal(|ui| {
+                                ui.add_space(left_padding);
+                                let (icon_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(16.0, 16.0),
+                                    egui::Sense::hover(),
+                                );
+                                let stroke = egui::Stroke::new(2.0_f32, color);
+                                ui.painter().line_segment(
+                                    [
+                                        icon_rect.left_top() + egui::vec2(2.0, 8.0),
+                                        icon_rect.left_top() + egui::vec2(6.0, 12.0),
+                                    ],
+                                    stroke,
+                                );
+                                ui.painter().line_segment(
+                                    [
+                                        icon_rect.left_top() + egui::vec2(6.0, 12.0),
+                                        icon_rect.left_top() + egui::vec2(14.0, 3.0),
+                                    ],
+                                    stroke,
+                                );
+                                ui.label(egui::RichText::new(message).color(color));
+                            });
+                        } else {
+                            ui.label(status);
+                        }
                     }
                     ui.add_space(14.0);
                     ui.separator();
@@ -514,6 +633,9 @@ impl TrackerApp {
                 });
             });
         self.about_open = open;
+        if download_clicked {
+            self.download_update();
+        }
     }
 
     fn draw_edit_project(&mut self, ctx: &egui::Context) {
@@ -1315,6 +1437,10 @@ impl eframe::App for TrackerApp {
 
         let enter_pressed = ctx.input(|input| input.key_pressed(egui::Key::Enter));
         self.poll_update_check();
+        if self.update_should_exit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         let mut add_requested = false;
         let mut project_action: Option<(u64, Option<String>, i32)> = None;
         let mut project_click: Option<u64> = None;
@@ -1794,6 +1920,7 @@ impl eframe::App for TrackerApp {
         }
         if open_about {
             self.about_open = true;
+            self.check_for_updates();
         }
         if add_requested {
             if let Some(value) = parse_euros(&self.new_valuation) {
@@ -1986,7 +2113,7 @@ impl eframe::App for TrackerApp {
         if self.about_open {
             self.draw_about(ctx);
         }
-        if self.update_check_receiver.is_some() {
+        if self.update_check_receiver.is_some() || self.update_download_receiver.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         if !self.options_open {
@@ -2112,7 +2239,7 @@ fn format_rate(value: f64) -> String {
     format!("{} €/h", format_number(value))
 }
 
-fn check_latest_release() -> Result<String, String> {
+fn check_latest_release() -> Result<Option<AvailableUpdate>, String> {
     let release = reqwest::blocking::Client::builder()
         .user_agent(concat!("HoroDahDah/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(10))
@@ -2127,15 +2254,106 @@ fn check_latest_release() -> Result<String, String> {
         .map_err(|error| format!("version publiée invalide : {error}"))?;
     let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
         .expect("la version définie dans Cargo.toml doit être valide");
-    Ok(match latest.cmp(&current) {
-        std::cmp::Ordering::Greater => {
-            format!("Une mise à jour est disponible : version {latest}.")
-        }
-        std::cmp::Ordering::Equal => "HoroDahDah est à jour.".to_owned(),
-        std::cmp::Ordering::Less => {
-            format!("Cette installation est plus récente que la version publiée ({latest}).")
-        }
-    })
+    if latest <= current {
+        return Ok(None);
+    }
+    let download_url = release
+        .assets
+        .into_iter()
+        .find(|asset| asset.name == "HoroDahDah.exe")
+        .map(|asset| asset.browser_download_url)
+        .ok_or_else(|| {
+            "le fichier HoroDahDah.exe est absent de la dernière publication".to_owned()
+        })?;
+    Ok(Some(AvailableUpdate {
+        version: latest,
+        download_url,
+    }))
+}
+
+#[cfg(windows)]
+fn download_and_install_update(url: &str) -> Result<(), String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let executable_name = executable
+        .file_name()
+        .ok_or_else(|| "nom de l’exécutable introuvable".to_owned())?
+        .to_string_lossy();
+    let parent = executable
+        .parent()
+        .ok_or_else(|| "dossier de l’exécutable introuvable".to_owned())?;
+    let process_id = std::process::id();
+    let downloaded = parent.join(format!("{executable_name}.download-{process_id}"));
+    let updater = parent.join(format!("{executable_name}.update-{process_id}.ps1"));
+    let response = reqwest::blocking::Client::builder()
+        .user_agent(concat!("HoroDahDah/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|error| error.to_string())?
+        .get(url)
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .map_err(|error| error.to_string())?;
+    let mut file = fs::File::create(&downloaded).map_err(|error| error.to_string())?;
+    let mut response = response;
+    io::copy(&mut response, &mut file).map_err(|error| {
+        let _ = fs::remove_file(&downloaded);
+        error.to_string()
+    })?;
+    file.sync_all().map_err(|error| error.to_string())?;
+    drop(file);
+    let mut signature = [0; 2];
+    fs::File::open(&downloaded)
+        .and_then(|mut file| file.read_exact(&mut signature))
+        .map_err(|error| error.to_string())?;
+    if signature != *b"MZ" {
+        let _ = fs::remove_file(&downloaded);
+        return Err("le fichier téléchargé n’est pas un exécutable Windows valide".to_owned());
+    }
+
+    let script = r#"
+param([int]$processId, [string]$downloadedPath, [string]$targetPath)
+$ErrorActionPreference = 'Stop'
+try {
+    Wait-Process -Id $processId -ErrorAction SilentlyContinue
+    Move-Item -LiteralPath $downloadedPath -Destination $targetPath -Force
+    Start-Process -FilePath $targetPath
+    Remove-Item -LiteralPath $PSCommandPath -Force
+} catch {
+    Add-Type -AssemblyName System.Windows.Forms
+    [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'HoroDahDah - mise à jour') | Out-Null
+}
+"#;
+    fs::write(&updater, script).map_err(|error| error.to_string())?;
+    let spawn_result = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&updater)
+        .arg(process_id.to_string())
+        .arg(&downloaded)
+        .arg(&executable)
+        .creation_flags(0x08000000)
+        .spawn();
+    if let Err(error) = spawn_result {
+        let _ = fs::remove_file(&downloaded);
+        let _ = fs::remove_file(&updater);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn download_and_install_update(_url: &str) -> Result<(), String> {
+    Err("l’installation automatique est disponible uniquement sous Windows".to_owned())
 }
 
 fn summary_card(ui: &mut egui::Ui, label: &str, value: &str, detail: &str, rate_is_low: bool) {
