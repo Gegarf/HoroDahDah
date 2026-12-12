@@ -1,10 +1,10 @@
 ## HoroDahDah — Suivi partagé
 
-Application de bureau Windows en Rust conçue pour les cabinets d’architectes d’intérieur. Elle permet de suivre le temps passé et d’évaluer la rentabilité des projets de l’année en cours à partir d’un fichier XML partagé sur un NAS Synology. Chaque poste exécute l’application localement ; le NAS assure uniquement le stockage partagé.
+Application de bureau Windows en Rust conçue pour les cabinets d’architectes d’intérieur. Elle permet de suivre le temps passé et d’évaluer la rentabilité des projets de l’année en cours à partir d’un fichier XML partagé. Chaque poste exécute l’application localement.
 
 ## Démarrage et configurationcar
 
-    Fenêtre Options : ne s’ouvre pas au démarrage. Cliquez sur Options pour renseigner le chemin SMB commun vers le fichier partagé (ex. \\NAS\Projets\projets.xml), régler l’intervalle d’actualisation (30 secondes par défaut), puis cliquer sur Enregistrer.
+    Fenêtre Options : ne s’ouvre pas au démarrage. Cliquez sur Options pour renseigner le chemin SMB commun vers le fichier partagé (ex. \\NAS\Projets\projets.xml), régler l’intervalle d’actualisation (5 secondes par défaut), puis cliquer sur Enregistrer.
 
     Sauvegarde des options : les préférences sont enregistrées dans le profil Windows de l’utilisateur, quel que soit le dossier de lancement. Un éventuel ancien options.json présent dans le dossier de lancement est repris automatiquement.
 
