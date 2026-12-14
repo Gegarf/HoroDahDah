@@ -2,7 +2,7 @@
 
 Application de bureau Windows en Rust conçue pour les cabinets d’architectes d’intérieur. Elle permet de suivre le temps passé et d’évaluer la rentabilité des projets de l’année en cours à partir d’un fichier XML partagé. Chaque poste exécute l’application localement.
 
-## Démarrage et configurationcar
+## Démarrage et configuration
 
     Fenêtre Options : ne s’ouvre pas au démarrage. Cliquez sur Options pour renseigner le chemin SMB commun vers le fichier partagé (ex. \\NAS\Projets\projets.xml), régler l’intervalle d’actualisation (5 secondes par défaut), puis cliquer sur Enregistrer.
 

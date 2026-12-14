@@ -25,16 +25,15 @@ const SUB_MISSION_STAGES: [&str; 5] = [
 ];
 
 // Mission individuelle d'un projet.
-// Les noms d'attributs alternatifs assurent la compatibilité avec les anciens fichiers JSON.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct SubMission {
-    #[serde(rename = "etape", alias = "stage")]
+    #[serde(rename = "etape")]
     stage: String,
-    #[serde(rename = "description", alias = "mission")]
+    #[serde(rename = "description")]
     description: String,
-    #[serde(default, rename = "valorisation", alias = "valuation")]
+    #[serde(default, rename = "valorisation")]
     valuation: f64,
-    #[serde(default, rename = "heures", alias = "hours")]
+    #[serde(default, rename = "heures")]
     hours: u32,
 }
 
@@ -44,18 +43,17 @@ struct SubMission {
 struct Project {
     #[serde(default)]
     id: u64,
-    #[serde(rename = "nom", alias = "name")]
+    #[serde(rename = "nom")]
     name: String,
-    #[serde(rename = "valorisation", alias = "valuation")]
+    #[serde(rename = "valorisation")]
     valuation: f64,
-    #[serde(rename = "heures", alias = "hours")]
+    #[serde(rename = "heures")]
     hours: u32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     notes: String,
     #[serde(
         default,
         rename = "sous_missions",
-        alias = "sub_missions",
         skip_serializing_if = "Vec::is_empty"
     )]
     sub_missions: Vec<SubMission>,
@@ -98,6 +96,7 @@ struct Settings {
 }
 
 impl Default for Settings {
+    // Fournit les préférences initiales utilisées lors d’une première ouverture.
     fn default() -> Self {
         Self {
             data_path: "projets.xml".to_owned(),
@@ -154,6 +153,7 @@ struct TrackerApp {
 }
 
 impl TrackerApp {
+    // Charge les données et préférences, puis démarre la vérification des mises à jour.
     fn new() -> Self {
         // Recherche d'abord les options du profil Windows, puis celles utilisées par les anciennes versions.
         let settings_path = settings_file_path();
@@ -197,16 +197,7 @@ impl TrackerApp {
         if message.as_ref().is_none_or(|(_, is_error)| !is_error) {
             match read_projects(Path::new(&settings.data_path)) {
                 Ok(loaded) => projects = loaded,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    match import_legacy_projects(&settings.data_path) {
-                        Ok(Some(loaded)) => projects = loaded,
-                        Ok(None) => {}
-                        Err(error) => {
-                            message =
-                                Some((format!("Impossible de lire les données : {error}"), true))
-                        }
-                    }
-                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => {
                     message = Some((format!("Impossible de lire le fichier XML : {error}"), true))
                 }
@@ -215,7 +206,7 @@ impl TrackerApp {
         let options_path = settings.data_path.clone();
         let options_refresh = settings.refresh_seconds;
         let options_sort_descending = settings.sort_descending;
-        Self {
+        let mut app = Self {
             projects,
             editing_project: None,
             editing_project_notes: None,
@@ -244,9 +235,12 @@ impl TrackerApp {
             message,
             pending_delete: None,
             pending_mission_removal: None,
-        }
+        };
+        app.check_for_updates();
+        app
     }
 
+    // Affiche un message de succès ou d’erreur dans l’interface principale.
     fn show_message(&mut self, text: impl Into<String>, is_error: bool) {
         self.message = Some((text.into(), is_error));
     }
@@ -268,14 +262,17 @@ impl TrackerApp {
         }
     }
 
+    // Enregistre une modification de projet et confirme sa réussite dans l’interface.
     fn update_project(&mut self, id: u64, change: impl FnOnce(&mut Project) -> Result<(), String>) {
         self.update_project_with_feedback(id, change, true);
     }
 
+    // Enregistre une modification immédiate sans ajouter de message de confirmation.
     fn update_project_live(&mut self, id: u64, change: impl FnOnce(&mut Project) -> Result<(), String>) {
         self.update_project_with_feedback(id, change, false);
     }
 
+    // Centralise l’écriture du XML partagé et la mise à jour de l’état affiché.
     fn update_project_with_feedback(
         &mut self,
         id: u64,
@@ -306,6 +303,7 @@ impl TrackerApp {
         }
     }
 
+    // Attribue un identifiant unique et ajoute le projet au fichier partagé.
     fn add_project(&mut self, name: String, valuation: f64) {
         let path = PathBuf::from(&self.settings.data_path);
         let project = Project {
@@ -338,6 +336,7 @@ impl TrackerApp {
         }
     }
 
+    // Supprime le projet du fichier partagé et actualise la liste affichée.
     fn remove_project(&mut self, id: u64) {
         let path = PathBuf::from(&self.settings.data_path);
         match update_projects(&path, |projects| {
@@ -357,6 +356,7 @@ impl TrackerApp {
         }
     }
 
+    // Valide le nouveau fichier XML, charge ses projets et sauvegarde les préférences.
     fn apply_options(&mut self) {
         let data_path = self.options_path.trim();
         if data_path.is_empty() || !data_path.to_ascii_lowercase().ends_with(".xml") {
@@ -407,6 +407,7 @@ impl TrackerApp {
         self.options_message = Some(("Modifications enregistrées.".to_owned(), false));
     }
 
+    // Sauvegarde immédiatement les préférences modifiées dans la fenêtre Options.
     fn save_live_options(&mut self) {
         let refresh_seconds = self.options_refresh;
         let updated_settings = Settings {
@@ -429,6 +430,7 @@ impl TrackerApp {
         }
     }
 
+    // Interroge les versions publiées en arrière-plan pour ne pas bloquer l’interface.
     fn check_for_updates(&mut self) {
         if self.update_check_receiver.is_some() || self.update_download_receiver.is_some() {
             return;
@@ -443,6 +445,7 @@ impl TrackerApp {
         });
     }
 
+    // Récupère les résultats de vérification et de téléchargement sans attendre.
     fn poll_update_check(&mut self) {
         let result = self.update_check_receiver.as_ref().map(Receiver::try_recv);
         match result {
@@ -492,6 +495,7 @@ impl TrackerApp {
         }
     }
 
+    // Lance le téléchargement et l’installation de la version disponible en arrière-plan.
     fn download_update(&mut self) {
         if self.update_download_receiver.is_some() {
             return;
@@ -512,6 +516,7 @@ impl TrackerApp {
         });
     }
 
+    // Affiche les informations de version et les actions de mise à jour.
     fn draw_about(&mut self, ctx: &egui::Context) {
         let mut open = self.about_open;
         let mut download_clicked = false;
@@ -638,6 +643,7 @@ impl TrackerApp {
         }
     }
 
+    // Affiche l’éditeur de projet et enregistre automatiquement les valeurs valides.
     fn draw_edit_project(&mut self, ctx: &egui::Context) {
         let mut project_change = None;
         let mut open = true;
@@ -711,6 +717,7 @@ impl TrackerApp {
         }
     }
 
+    // Affiche l’éditeur de commentaires et enregistre chaque changement.
     fn draw_edit_project_notes(&mut self, ctx: &egui::Context) {
         let mut notes_change = None;
         let mut open = true;
@@ -768,8 +775,8 @@ impl TrackerApp {
     }
 }
 
+// Normalise les accents afin d'obtenir un classement alphabétique lisible en français.
 fn alphabetical_key(name: &str) -> String {
-    // Normalise les accents afin d'obtenir un classement alphabétique lisible en français.
     name.to_lowercase()
         .chars()
         .fold(String::new(), |mut key, character| {
@@ -790,8 +797,8 @@ fn alphabetical_key(name: &str) -> String {
         })
 }
 
+// Les missions deviennent la source d'heure dès que le projet en contient une.
 fn tracked_hours(project: &Project) -> u32 {
-    // Les missions deviennent la source d'heure dès que le projet en contient une.
     if project.sub_missions.is_empty() {
         project.hours
     } else {
@@ -803,6 +810,7 @@ fn tracked_hours(project: &Project) -> u32 {
     }
 }
 
+// Les missions deviennent la source de valeur dès que le projet en contient une.
 fn tracked_valuation(project: &Project) -> f64 {
     if project.sub_missions.is_empty() {
         project.valuation
@@ -815,6 +823,7 @@ fn tracked_valuation(project: &Project) -> f64 {
     }
 }
 
+// Calcule la valeur des seules activités ayant déjà des heures comptabilisées.
 fn worked_valuation(project: &Project) -> f64 {
     // Ne comptabilise que les missions ou projets dont le compteur d'heures est supérieur à zéro.
     if project.sub_missions.is_empty() {
@@ -833,6 +842,7 @@ fn worked_valuation(project: &Project) -> f64 {
     }
 }
 
+// Trie les projets alphabétiquement, en tenant compte des accents et du sens choisi.
 fn projects_sorted(projects: &[Project], descending: bool) -> Vec<&Project> {
     let mut sorted: Vec<_> = projects.iter().collect();
     sorted.sort_by_cached_key(|project| alphabetical_key(&project.name));
@@ -842,6 +852,7 @@ fn projects_sorted(projects: &[Project], descending: bool) -> Vec<&Project> {
     sorted
 }
 
+// Formate le compteur d’heures avec le singulier ou le pluriel approprié.
 fn worked_hours_label(hours: u32) -> String {
     if hours == 1 {
         "1 heure travaillée".to_owned()
@@ -850,6 +861,7 @@ fn worked_hours_label(hours: u32) -> String {
     }
 }
 
+// Affiche un taux horaire ou un indicateur quand aucun calcul n’est possible.
 fn draw_hourly_rate_value(ui: &mut egui::Ui, hourly_rate: Option<f64>, dark_mode: bool) {
     // Affiche le taux dans un badge coloré selon le thème et le seuil d'alerte.
     let rate_is_low = hourly_rate.is_some_and(is_below_hourly_rate);
@@ -909,6 +921,7 @@ fn draw_hourly_rate_value(ui: &mut egui::Ui, hourly_rate: Option<f64>, dark_mode
         });
 }
 
+// Présente le taux horaire d’un projet avec son libellé et son indicateur visuel.
 fn draw_project_hourly_rate(ui: &mut egui::Ui, hourly_rate: Option<f64>, dark_mode: bool) {
     ui.vertical_centered(|ui| {
         ui.label(
@@ -921,6 +934,7 @@ fn draw_project_hourly_rate(ui: &mut egui::Ui, hourly_rate: Option<f64>, dark_mo
     });
 }
 
+// Choisit la couleur de fond des surfaces selon le thème actif.
 fn surface_color(dark_mode: bool) -> egui::Color32 {
     if dark_mode {
         egui::Color32::from_rgb(39, 39, 45)
@@ -929,6 +943,7 @@ fn surface_color(dark_mode: bool) -> egui::Color32 {
     }
 }
 
+// Choisit la couleur de texte adaptée au thème actif.
 fn foreground_color(dark_mode: bool) -> egui::Color32 {
     if dark_mode {
         egui::Color32::from_rgb(240, 235, 226)
@@ -937,8 +952,8 @@ fn foreground_color(dark_mode: bool) -> egui::Color32 {
     }
 }
 
+// Configure les couleurs et arrondis communs à toute l'interface.
 fn apply_visuals(ctx: &egui::Context, dark_mode: bool) {
-    // Configure les couleurs et arrondis communs à toute l'interface.
     let mut visuals = if dark_mode {
         egui::Visuals::dark()
     } else {
@@ -961,6 +976,7 @@ fn apply_visuals(ctx: &egui::Context, dark_mode: bool) {
     ctx.set_visuals(visuals);
 }
 
+// Crée le cadre commun des fenêtres modales avec le thème courant.
 fn popup_frame(ctx: &egui::Context) -> egui::Frame {
     let visuals = ctx.style().visuals.clone();
     egui::Frame::none()
@@ -971,6 +987,7 @@ fn popup_frame(ctx: &egui::Context) -> egui::Frame {
         .shadow(visuals.window_shadow)
 }
 
+// Affiche le titre, le sous-titre et le séparateur des fenêtres modales.
 fn popup_heading(ui: &mut egui::Ui, title: &str, subtitle: &str, dark_mode: bool) {
     ui.label(
         egui::RichText::new(title)
@@ -989,6 +1006,7 @@ fn popup_heading(ui: &mut egui::Ui, title: &str, subtitle: &str, dark_mode: bool
     ui.add_space(10.0);
 }
 
+// Affiche un en-tête de section réutilisable dans les fenêtres de dialogue.
 fn popup_section(ui: &mut egui::Ui, title: &str) {
     ui.label(
         egui::RichText::new(title)
@@ -999,8 +1017,8 @@ fn popup_section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(8.0);
 }
 
+// Charge Calibri sur Windows; en cas d'échec, egui conserve sa police intégrée.
 fn install_calibri_font(ctx: &egui::Context) {
-    // Charge Calibri sur Windows; en cas d'échec, egui conserve sa police intégrée.
     let windows_dir = std::env::var_os("WINDIR").map(PathBuf::from);
     let font_path = windows_dir
         .map(|path| path.join("Fonts").join("calibri.ttf"))
@@ -1021,6 +1039,7 @@ fn install_calibri_font(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+// Dessine l’icône d’horloge utilisée dans l’en-tête principal.
 fn draw_clock_icon(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::hover());
     let painter = ui.painter_at(rect);
@@ -1042,6 +1061,7 @@ fn draw_clock_icon(ui: &mut egui::Ui) {
     );
 }
 
+// Dessine le symbole d’information du bouton « À propos ».
 fn draw_about_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
     let center = rect.center();
     painter.circle_stroke(center, 9.0, egui::Stroke::new(1.8_f32, color));
@@ -1055,29 +1075,7 @@ fn draw_about_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color
     );
 }
 
-fn draw_refresh_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
-    let center = rect.center();
-    let radius = 8.0;
-    let points: Vec<_> = (0..=24)
-        .map(|step| {
-            let angle = -2.2 + step as f32 * (4.8 / 24.0);
-            center + egui::vec2(angle.cos() * radius, angle.sin() * radius)
-        })
-        .collect();
-    painter.add(egui::Shape::line(points, egui::Stroke::new(2.0_f32, color)));
-
-    let end = center + egui::vec2(1.84_f32.cos() * radius, 1.84_f32.sin() * radius);
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            end + egui::vec2(4.0, -1.0),
-            end + egui::vec2(-1.0, -3.0),
-            end + egui::vec2(-1.0, 2.0),
-        ],
-        color,
-        egui::Stroke::NONE,
-    ));
-}
-
+// Dessine l’icône de roue dentée du bouton des paramètres.
 fn draw_gear_icon(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -1092,14 +1090,15 @@ fn draw_gear_icon(
             center + egui::vec2(angle.cos(), angle.sin()) * radius
         })
         .collect();
-    painter.add(egui::Shape::convex_polygon(
-        teeth,
-        color,
-        egui::Stroke::NONE,
-    ));
-    painter.circle_filled(center, 3.0, center_color);
+    let mut outline = teeth;
+    outline.push(outline[0]);
+    let stroke = egui::Stroke::new(1.8_f32, color);
+    painter.add(egui::Shape::line(outline, stroke));
+    painter.circle_filled(center, 2.1, center_color);
+    painter.circle_stroke(center, 3.0, stroke);
 }
 
+// Représente le changement de thème par un soleil ou une lune.
 fn draw_theme_icon(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -1124,6 +1123,7 @@ fn draw_theme_icon(
     }
 }
 
+// Dessine le signe d’ajout ou de retrait dans un bouton d’heures.
 fn draw_plus_minus_icon(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -1149,6 +1149,7 @@ fn draw_plus_minus_icon(
     }
 }
 
+// Crée un bouton d’action carré et lui associe son infobulle.
 fn icon_action_button(ui: &mut egui::Ui, tooltip: &str, size: f32) -> egui::Response {
     let fill = ui.visuals().widgets.inactive.bg_fill;
     ui.add(
@@ -1159,6 +1160,7 @@ fn icon_action_button(ui: &mut egui::Ui, tooltip: &str, size: f32) -> egui::Resp
     .on_hover_text(tooltip)
 }
 
+// Dessine un crayon en contour en utilisant le fond du bouton pour son détail.
 fn draw_edit_icon(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -1191,6 +1193,7 @@ fn draw_edit_icon(
     );
 }
 
+// Dessine la corbeille du bouton de suppression.
 fn draw_trash_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
     let center = rect.center();
     let stroke = egui::Stroke::new(1.8_f32, color);
@@ -1237,6 +1240,7 @@ fn draw_trash_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color
     }
 }
 
+// Dessine la bulle utilisée pour ouvrir les commentaires d’un projet.
 fn draw_comment_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
     let center = rect.center();
     let bubble = egui::Rect::from_center_size(center, egui::vec2(16.0, 12.0));
@@ -1269,6 +1273,7 @@ fn draw_comment_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Col
     );
 }
 
+// Génère l’icône de l’application intégrée à la fenêtre native.
 fn make_window_icon() -> egui::IconData {
     // Génère directement une icône 64 x 64 représentant une horloge dorée.
     let size = 64_u32;
@@ -1313,6 +1318,7 @@ fn make_window_icon() -> egui::IconData {
     }
 }
 
+// Calcule la distance entre un point et le segment défini par ses deux extrémités.
 fn point_segment_distance(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     let dx = bx - ax;
     let dy = by - ay;
@@ -1321,6 +1327,7 @@ fn point_segment_distance(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) 
     ((px - (ax + t * dx)).powi(2) + (py - (ay + t * dy)).powi(2)).sqrt()
 }
 
+// Décide si la validation du formulaire doit ajouter le projet.
 fn should_add_project(
     valid: bool,
     button_clicked: bool,
@@ -1353,10 +1360,12 @@ fn settings_file_path() -> PathBuf {
         .join("options.json")
 }
 
+// Indique si le taux est inférieur au seuil d’alerte défini par l’application.
 fn is_below_hourly_rate(rate: f64) -> bool {
     rate < LOW_HOURLY_RATE_EUR
 }
 
+// Limite la fréquence d’actualisation aux valeurs prises en charge par l’interface.
 fn valid_refresh(seconds: u64) -> bool {
     (1..=60).contains(&seconds)
 }
@@ -1373,10 +1382,12 @@ fn parse_xml(contents: &str) -> io::Result<Vec<Project>> {
     Ok(store.projects)
 }
 
+// Lit et décode le fichier XML des projets.
 fn read_projects(path: &Path) -> io::Result<Vec<Project>> {
     parse_xml(&fs::read_to_string(path)?)
 }
 
+// Sérialise les projets au format XML partagé attendu.
 fn write_projects(path: &Path, projects: &[Project]) -> io::Result<()> {
     let contents = quick_xml::se::to_string(&ProjectStore {
         projects: projects.to_vec(),
@@ -1401,31 +1412,8 @@ fn update_projects(
     Ok(projects)
 }
 
-// Migre l'ancien fichier JSON local vers le nouveau format XML lorsqu'aucun XML n'existe encore.
-fn import_legacy_projects(configured_path: &str) -> io::Result<Option<Vec<Project>>> {
-    if configured_path != "projets.xml" {
-        return Ok(None);
-    }
-    let legacy_path = std::env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join("projets.json");
-    let contents = match fs::read_to_string(legacy_path) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let mut projects: Vec<Project> = serde_json::from_str(&contents)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    for (index, project) in projects.iter_mut().enumerate() {
-        if project.id == 0 {
-            project.id = index as u64 + 1;
-        }
-    }
-    write_projects(Path::new(configured_path), &projects)?;
-    Ok(Some(projects))
-}
-
 impl eframe::App for TrackerApp {
+    // Traite les entrées, dessine l’interface et applique les actions de la frame.
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Une frame représente un rendu de l'interface.
         // Les actions sont collectées pendant le rendu puis appliquées ensuite au modèle.
@@ -1456,8 +1444,20 @@ impl eframe::App for TrackerApp {
         let mut open_options = false;
         let mut open_about = false;
         let mut toggle_dark_mode = false;
+        let mut expanded_project_areas = None;
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::none()
+                    .fill(ctx.style().visuals.panel_fill)
+                    .inner_margin(egui::Margin {
+                        left: 20.0,
+                        right: 20.0,
+                        top: 20.0,
+                        bottom: 0.0,
+                    }),
+            )
+            .show(ctx, |ui| {
             egui::Frame::group(ui.style())
                 .fill(surface_color(self.settings.dark_mode))
                 .inner_margin(egui::Margin::same(14.0))
@@ -1478,11 +1478,21 @@ impl eframe::App for TrackerApp {
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
                                 let control = ui.visuals().widgets.inactive.bg_fill;
-                                let icon_color = foreground_color(self.settings.dark_mode);
+                                let update_available = self.available_update.is_some();
+                                let about_fill = if update_available {
+                                    egui::Color32::from_rgb(183, 146, 0)
+                                } else {
+                                    control
+                                };
+                                let icon_color = if update_available {
+                                    egui::Color32::WHITE
+                                } else {
+                                    foreground_color(self.settings.dark_mode)
+                                };
                                 let about = ui
                                     .add(
                                         egui::Button::new("")
-                                            .fill(control)
+                                            .fill(about_fill)
                                             .min_size(egui::vec2(38.0, 38.0)),
                                     )
                                     .on_hover_text("À propos de");
@@ -1522,17 +1532,6 @@ impl eframe::App for TrackerApp {
                                 draw_gear_icon(ui.painter(), options.rect, icon_color, control);
                                 if options.clicked() {
                                     open_options = true;
-                                }
-                                let refresh = ui
-                                    .add(
-                                        egui::Button::new("")
-                                            .fill(control)
-                                            .min_size(egui::vec2(38.0, 38.0)),
-                                    )
-                                    .on_hover_text("Actualiser");
-                                draw_refresh_icon(ui.painter(), refresh.rect, icon_color);
-                                if refresh.clicked() {
-                                    self.refresh_projects();
                                 }
                             },
                         );
@@ -1597,7 +1596,7 @@ impl eframe::App for TrackerApp {
                     let hours = tracked_hours(project);
                     let valuation = tracked_valuation(project);
                     let hourly_rate = (hours > 0).then(|| valuation / f64::from(hours));
-                    egui::Frame::group(ui.style()).fill(surface_color(self.settings.dark_mode)).inner_margin(egui::Margin::same(11.0)).show(ui, |ui| {
+                    let project_row = egui::Frame::group(ui.style()).fill(surface_color(self.settings.dark_mode)).inner_margin(egui::Margin::same(11.0)).show(ui, |ui| {
                         ui.set_min_height(58.0);
                         ui.set_max_height(58.0);
                         ui.columns(4, |columns| {
@@ -1608,6 +1607,7 @@ impl eframe::App for TrackerApp {
                             // --- Titre du projet avec flèche vectorielle dynamique ---
                             let display_text = format!("      {}", project.name);
                             let title_is_hovered = self.hovered_project == Some(project.id);
+                            let is_open = self.expanded_project == Some(project.id);
                             let project_title = ui
                                 .allocate_ui_with_layout(
                                     egui::vec2(ui.available_width(), 24.0),
@@ -1616,9 +1616,9 @@ impl eframe::App for TrackerApp {
                                         ui.add(
                                             egui::Label::new(
                                                 egui::RichText::new(display_text)
-                                                    .size(if title_is_hovered { 17.0 } else { 16.0 })
+                                                    .size(16.0)
                                                     .strong()
-                                                    .color(if title_is_hovered {
+                                                    .color(if title_is_hovered || is_open {
                                                         egui::Color32::from_rgb(183, 146, 0)
                                                     } else {
                                                         foreground_color(self.settings.dark_mode)
@@ -1637,9 +1637,6 @@ impl eframe::App for TrackerApp {
 
                             let rect = project_title.rect;
                             let arrow_center = egui::pos2(rect.min.x + 10.0, rect.center().y);
-
-                            // Utilisation du champ correct de votre TrackerApp
-                            let is_open = self.expanded_project == Some(project.id);
 
                             let triangle_points = if is_open || title_is_pointed {
 
@@ -1661,7 +1658,11 @@ impl eframe::App for TrackerApp {
 
                             ui.painter().add(egui::Shape::convex_polygon(
                                 triangle_points,
-                                ui.style().visuals.text_color(),
+                                if is_open || title_is_pointed {
+                                    egui::Color32::from_rgb(183, 146, 0)
+                                } else {
+                                    ui.style().visuals.text_color()
+                                },
                                 egui::Stroke::NONE,
                             ));
 
@@ -1706,16 +1707,32 @@ impl eframe::App for TrackerApp {
                                         valuation: format_number(project.valuation),
                                     });
                                 }
-                                let notes_tooltip = if project.notes.is_empty() {
-                                    "Ajouter des commentaires"
-                                } else {
+                                let has_comments = !project.notes.trim().is_empty();
+                                let notes_tooltip = if has_comments {
                                     "Modifier les commentaires"
+                                } else {
+                                    "Ajouter des commentaires"
                                 };
-                                let notes = icon_action_button(ui, notes_tooltip, 34.0);
+                                let notes_fill = if has_comments {
+                                    egui::Color32::from_rgb(183, 146, 0)
+                                } else {
+                                    ui.visuals().widgets.inactive.bg_fill
+                                };
+                                let notes = ui
+                                    .add(
+                                        egui::Button::new("")
+                                            .fill(notes_fill)
+                                            .min_size(egui::vec2(34.0, 34.0)),
+                                    )
+                                    .on_hover_text(notes_tooltip);
                                 draw_comment_icon(
                                     ui.painter(),
                                     notes.rect,
-                                    foreground_color(self.settings.dark_mode),
+                                    if has_comments {
+                                        egui::Color32::WHITE
+                                    } else {
+                                        foreground_color(self.settings.dark_mode)
+                                    },
                                 );
                                 if notes.clicked() {
                                     notes_request = Some(EditProjectNotes {
@@ -1759,7 +1776,7 @@ impl eframe::App for TrackerApp {
                     if self.expanded_project == Some(project.id) {
                         let panel_width = ui.available_width().min(880.0);
                         let panel_height = 104.0 + project.sub_missions.len() as f32 * 46.0;
-                        ui.allocate_ui(egui::vec2(panel_width, panel_height), |ui| {
+                        let mission_panel = ui.allocate_ui(egui::vec2(panel_width, panel_height), |ui| {
                             egui::Frame::group(ui.style())
                                 .fill(surface_color(self.settings.dark_mode))
                                 .inner_margin(egui::Margin::same(8.0))
@@ -1880,6 +1897,10 @@ impl eframe::App for TrackerApp {
                                 }
                                 });
                         });
+                        expanded_project_areas = Some((
+                            project_row.response.rect.expand(5.0),
+                            mission_panel.response.rect.expand(5.0),
+                        ));
                     }
                     ui.add_space(5.0);
                 }
@@ -1896,6 +1917,18 @@ impl eframe::App for TrackerApp {
         if self.hovered_project != hovered_project {
             self.hovered_project = hovered_project;
             ctx.request_repaint();
+        }
+        let clicked_outside_expanded_project = self.expanded_project.is_some()
+            && ctx.input(|input| {
+                input.pointer.any_click()
+                    && input.pointer.interact_pos().is_some_and(|position| {
+                        expanded_project_areas.is_none_or(|(row, panel)| {
+                            !row.contains(position) && !panel.contains(position)
+                        })
+                    })
+            });
+        if clicked_outside_expanded_project {
+            self.expanded_project = None;
         }
         if toggle_dark_mode {
             let updated_settings = Settings {
@@ -1922,7 +1955,6 @@ impl eframe::App for TrackerApp {
         }
         if open_about {
             self.about_open = true;
-            self.check_for_updates();
         }
         if add_requested {
             if let Some(value) = parse_euros(&self.new_valuation) {
@@ -2127,6 +2159,7 @@ impl eframe::App for TrackerApp {
 }
 
 impl TrackerApp {
+    // Affiche les préférences et applique les changements demandés par l’utilisateur.
     fn draw_options(&mut self, ctx: &egui::Context) {
         let mut open = self.options_open;
         let mut apply_path = false;
@@ -2234,13 +2267,17 @@ fn parse_euros(value: &str) -> Option<f64> {
         .filter(|amount| amount.is_finite() && *amount >= 0.0)
 }
 
+// Formate un montant avec deux décimales et une virgule comme séparateur.
 fn format_number(value: f64) -> String {
     format!("{value:.2}").replace('.', ",")
 }
+
+// Ajoute l’unité €/h à une valeur formatée.
 fn format_rate(value: f64) -> String {
     format!("{} €/h", format_number(value))
 }
 
+// Compare la dernière version publiée sur GitHub à la version installée.
 fn check_latest_release() -> Result<Option<AvailableUpdate>, String> {
     let release = reqwest::blocking::Client::builder()
         .user_agent(concat!("HoroDahDah/", env!("CARGO_PKG_VERSION")))
@@ -2274,6 +2311,7 @@ fn check_latest_release() -> Result<Option<AvailableUpdate>, String> {
 }
 
 #[cfg(windows)]
+// Télécharge l’exécutable et planifie son remplacement au redémarrage.
 fn download_and_install_update(url: &str) -> Result<(), String> {
     use std::io::Read;
     use std::os::windows::process::CommandExt;
@@ -2354,10 +2392,12 @@ try {
 }
 
 #[cfg(not(windows))]
+// Signale clairement que l’installation automatique n’est pas prise en charge.
 fn download_and_install_update(_url: &str) -> Result<(), String> {
     Err("l’installation automatique est disponible uniquement sous Windows".to_owned())
 }
 
+// Construit une carte récapitulative avec le style commun du tableau de bord.
 fn summary_card(ui: &mut egui::Ui, label: &str, value: &str, detail: &str, rate_is_low: bool) {
     egui::Frame::group(ui.style())
         .fill(surface_color(ui.visuals().dark_mode))
@@ -2409,6 +2449,7 @@ mod tests {
     use super::*;
 
     #[test]
+    // Vérifie que l’intervalle d’actualisation reste dans les limites autorisées.
     fn refresh_interval_is_limited_to_one_through_sixty_seconds() {
         assert!(valid_refresh(1));
         assert!(valid_refresh(60));
@@ -2417,6 +2458,7 @@ mod tests {
     }
 
     #[test]
+    // Vérifie que les projets XML sans champ de commentaire restent lisibles.
     fn projects_without_notes_remain_compatible() {
         let projects = parse_xml(
             "<projets><projet><id>1</id><nom>Projet</nom><valorisation>100</valorisation><heures>2</heures></projet></projets>",
@@ -2427,6 +2469,7 @@ mod tests {
     }
 
     #[test]
+    // Vérifie que les commentaires survivent à une sérialisation XML complète.
     fn project_notes_round_trip_through_xml() {
         let notes = "Repérage & conception\nÀ finaliser";
         let xml = quick_xml::se::to_string(&ProjectStore {
