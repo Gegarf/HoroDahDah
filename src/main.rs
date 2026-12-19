@@ -122,6 +122,7 @@ struct EditProjectNotes {
 
 // Etat complet de l'interface et des préférences de l'application.
 struct TrackerApp {
+    app_icon: egui::TextureHandle,
     projects: Vec<Project>,
     editing_project: Option<EditProject>,
     editing_project_notes: Option<EditProjectNotes>,
@@ -154,7 +155,7 @@ struct TrackerApp {
 
 impl TrackerApp {
     // Charge les données et préférences, puis démarre la vérification des mises à jour.
-    fn new() -> Self {
+    fn new(app_icon: egui::TextureHandle) -> Self {
         // Recherche d'abord les options du profil Windows, puis celles utilisées par les anciennes versions.
         let settings_path = settings_file_path();
         let legacy_settings_path = std::env::current_dir()
@@ -207,6 +208,7 @@ impl TrackerApp {
         let options_refresh = settings.refresh_seconds;
         let options_sort_descending = settings.sort_descending;
         let mut app = Self {
+            app_icon,
             projects,
             editing_project: None,
             editing_project_notes: None,
@@ -1039,26 +1041,9 @@ fn install_calibri_font(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-// Dessine l’icône d’horloge utilisée dans l’en-tête principal.
-fn draw_clock_icon(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::hover());
-    let painter = ui.painter_at(rect);
-    let center = rect.center();
-    let gold = egui::Color32::from_rgb(183, 146, 0);
-    painter.circle_filled(center, 18.0, gold);
-    painter.circle_stroke(
-        center,
-        12.0,
-        egui::Stroke::new(1.8_f32, egui::Color32::WHITE),
-    );
-    painter.line_segment(
-        [center, center + egui::vec2(0.0, -7.0)],
-        egui::Stroke::new(2.0_f32, egui::Color32::WHITE),
-    );
-    painter.line_segment(
-        [center, center + egui::vec2(6.0, 3.0)],
-        egui::Stroke::new(2.0_f32, egui::Color32::WHITE),
-    );
+// Affiche l’icône du logiciel à sa taille actuelle dans l’en-tête principal.
+fn draw_app_icon(ui: &mut egui::Ui, icon: &egui::TextureHandle) {
+    ui.image((icon.id(), egui::vec2(38.0, 38.0)));
 }
 
 // Dessine le symbole d’information du bouton « À propos ».
@@ -1464,10 +1449,15 @@ impl eframe::App for TrackerApp {
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        draw_clock_icon(ui);
+                        draw_app_icon(ui, &self.app_icon);
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 3.0;
-                            ui.heading(egui::RichText::new("HoroDahDah").size(24.0).strong());
+                            ui.heading(
+                                egui::RichText::new("HoroDahDah")
+                                    .size(24.0)
+                                    .strong()
+                                    .color(egui::Color32::from_rgb(183, 146, 0)),
+                            );
                             ui.label(
                                 egui::RichText::new("Suivi des projets et du temps de travail")
                                     .size(12.0)
@@ -2495,6 +2485,7 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([820.0, 600.0])
             .with_icon(std::sync::Arc::new(make_window_icon()))
             .with_title("HoroDahDah"),
+        centered: true,
         ..Default::default()
     };
 
@@ -2503,7 +2494,14 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |creation_context| {
             install_calibri_font(&creation_context.egui_ctx);
-            let app = TrackerApp::new();
+            let icon_image = image::load_from_memory(include_bytes!("../icon.ico"))?.to_rgba8();
+            let icon_size = [icon_image.width() as usize, icon_image.height() as usize];
+            let app_icon = creation_context.egui_ctx.load_texture(
+                "app_icon",
+                egui::ColorImage::from_rgba_unmultiplied(icon_size, icon_image.as_raw()),
+                egui::TextureOptions::LINEAR,
+            );
+            let app = TrackerApp::new(app_icon);
 
             apply_visuals(&creation_context.egui_ctx, app.settings.dark_mode);
             Ok(Box::new(app))
