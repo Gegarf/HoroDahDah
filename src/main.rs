@@ -49,6 +49,13 @@ struct Project {
     sub_missions: Vec<SubMission>,
 }
 
+#[derive(Debug, Default, PartialEq)]
+struct ProjectTotals {
+    hours: u32,
+    valuation: f64,
+    worked_valuation: f64,
+}
+
 // Structures de compatibilité pour lire les fichiers XML des anciennes versions.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename = "projets")]
@@ -903,59 +910,52 @@ fn alphabetical_key(name: &str) -> String {
         })
 }
 
-// Les missions deviennent la source d'heure dès que le projet en contient une.
-fn tracked_hours(project: &Project) -> u32 {
+// Calcule en un parcours les compteurs d'un projet, en conservant la priorité des missions.
+fn project_totals(project: &Project) -> ProjectTotals {
     if project.sub_missions.is_empty() {
-        project.hours
-    } else {
-        project
-            .sub_missions
-            .iter()
-            .map(|mission| mission.hours)
-            .sum()
+        return ProjectTotals {
+            hours: project.hours,
+            valuation: project.valuation,
+            worked_valuation: if project.hours > 0 {
+                project.valuation
+            } else {
+                0.0
+            },
+        };
     }
+
+    project
+        .sub_missions
+        .iter()
+        .fold(ProjectTotals::default(), |mut totals, mission| {
+            totals.hours += mission.hours;
+            totals.valuation += mission.valuation;
+            if mission.hours > 0 {
+                totals.worked_valuation += mission.valuation;
+            }
+            totals
+        })
 }
 
-// Les missions deviennent la source de valeur dès que le projet en contient une.
-fn tracked_valuation(project: &Project) -> f64 {
-    if project.sub_missions.is_empty() {
-        project.valuation
-    } else {
-        project
-            .sub_missions
-            .iter()
-            .map(|mission| mission.valuation)
-            .sum()
+// Calcule les totaux une fois, puis trie les lignes comme dans l'affichage existant.
+fn projects_with_totals(
+    projects: &[Project],
+    descending: bool,
+) -> (ProjectTotals, Vec<(&Project, ProjectTotals)>) {
+    let mut totals = ProjectTotals::default();
+    let mut sorted = Vec::with_capacity(projects.len());
+    for project in projects {
+        let project_totals = project_totals(project);
+        totals.hours += project_totals.hours;
+        totals.valuation += project_totals.valuation;
+        totals.worked_valuation += project_totals.worked_valuation;
+        sorted.push((project, project_totals));
     }
-}
-
-// Calcule la valeur des seules activités ayant déjà des heures comptabilisées.
-fn worked_valuation(project: &Project) -> f64 {
-    // Ne comptabilise que les missions ou projets dont le compteur d'heures est supérieur à zéro.
-    if project.sub_missions.is_empty() {
-        if project.hours > 0 {
-            project.valuation
-        } else {
-            0.0
-        }
-    } else {
-        project
-            .sub_missions
-            .iter()
-            .filter(|mission| mission.hours > 0)
-            .map(|mission| mission.valuation)
-            .sum()
-    }
-}
-
-// Trie les projets alphabétiquement, en tenant compte des accents et du sens choisi.
-fn projects_sorted(projects: &[Project], descending: bool) -> Vec<&Project> {
-    let mut sorted: Vec<_> = projects.iter().collect();
-    sorted.sort_by_cached_key(|project| alphabetical_key(&project.name));
+    sorted.sort_by_cached_key(|(project, _)| alphabetical_key(&project.name));
     if descending {
         sorted.reverse();
     }
-    sorted
+    (totals, sorted)
 }
 
 // Formate le compteur d’heures avec le singulier ou le pluriel approprié.
@@ -1133,10 +1133,9 @@ fn install_calibri_font(ctx: &egui::Context) {
         return;
     };
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "calibri".to_owned(),
-        egui::FontData::from_owned(font_bytes).into(),
-    );
+    fonts
+        .font_data
+        .insert("calibri".to_owned(), egui::FontData::from_owned(font_bytes));
     fonts
         .families
         .entry(egui::FontFamily::Proportional)
@@ -1701,16 +1700,16 @@ impl eframe::App for TrackerApp {
                     });
                 });
             ui.add_space(14.0);
-            let total_hours: u32 = self.projects.iter().map(tracked_hours).sum();
-            let worked_value: f64 = self.projects.iter().map(worked_valuation).sum();
-            let average_rate = (total_hours > 0).then(|| worked_value / f64::from(total_hours));
+            let (totals, sorted_projects) =
+                projects_with_totals(&self.projects, self.settings.sort_descending);
+            let average_rate =
+                (totals.hours > 0).then(|| totals.worked_valuation / f64::from(totals.hours));
             let rate = average_rate.map(format_rate).unwrap_or_else(|| "—".to_owned());
             let rate_is_low = average_rate.is_some_and(is_below_hourly_rate);
             ui.columns(3, |columns| {
                 summary_card(&mut columns[0], "TAUX HORAIRE MOYEN", &rate, "Valeur travaillée ÷ heures", rate_is_low);
-                summary_card(&mut columns[1], "HEURES TRAVAILLÉES", &format!("{total_hours} h"), "Tous les projets", false);
-                let total_value: f64 = self.projects.iter().map(tracked_valuation).sum();
-                summary_card(&mut columns[2], "PROJETS", &self.projects.len().to_string(), &format!("Valeur : {} €", format_number(total_value)), false);
+                summary_card(&mut columns[1], "HEURES TRAVAILLÉES", &format!("{} h", totals.hours), "Tous les projets", false);
+                summary_card(&mut columns[2], "PROJETS", &self.projects.len().to_string(), &format!("Valeur : {} €", format_number(totals.valuation)), false);
             });
             ui.add_space(15.0);
 
@@ -1754,10 +1753,10 @@ impl eframe::App for TrackerApp {
                         });
                     });
                 }
-                for project in projects_sorted(&self.projects, self.settings.sort_descending) {
+                for (project, project_totals) in &sorted_projects {
                     let has_sub_missions = !project.sub_missions.is_empty();
-                    let hours = tracked_hours(project);
-                    let valuation = tracked_valuation(project);
+                    let hours = project_totals.hours;
+                    let valuation = project_totals.valuation;
                     let hourly_rate = (hours > 0).then(|| valuation / f64::from(hours));
                     let project_row = egui::Frame::group(ui.style()).fill(surface_color(self.settings.dark_mode)).inner_margin(egui::Margin::same(11.0)).show(ui, |ui| {
                         ui.set_min_height(58.0);
@@ -1847,7 +1846,19 @@ impl eframe::App for TrackerApp {
                                 if project_title.clicked() {
                                     project_click = Some(project.id);
                                 }
-                                ui.label(egui::RichText::new(format!("        {} €", format_number(valuation))).color(egui::Color32::from_gray(165)));
+                                ui.horizontal(|ui| {
+                                    ui.allocate_exact_size(
+                                        egui::vec2(20.0, 18.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} €",
+                                            format_number(valuation)
+                                        ))
+                                        .color(egui::Color32::from_gray(165)),
+                                    );
+                                });
                             });
                             columns[1].vertical_centered(|ui| {
                                 ui.label(egui::RichText::new(if has_sub_missions { "HEURES DES MISSIONS" } else { "HEURES TRAVAILLÉES" }).size(9.0).strong().color(egui::Color32::from_gray(145)));
@@ -2054,16 +2065,29 @@ impl eframe::App for TrackerApp {
 
    //-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-                                if let Some(selected) = SUB_MISSION_STAGES.iter().find(|stage| !project.sub_missions.iter().any(|mission| mission.stage == **stage)) {
-                                    if self.new_sub_mission_stage.is_empty() || project.sub_missions.iter().any(|mission| mission.stage == self.new_sub_mission_stage) {
-                                        self.new_sub_mission_stage = (*selected).to_string();
+                                let available_stages: Vec<_> = SUB_MISSION_STAGES
+                                    .iter()
+                                    .filter(|stage| {
+                                        !project
+                                            .sub_missions
+                                            .iter()
+                                            .any(|mission| mission.stage == **stage)
+                                    })
+                                    .copied()
+                                    .collect();
+                                if let Some(selected) = available_stages.first() {
+                                    if self.new_sub_mission_stage.is_empty()
+                                        || !available_stages
+                                            .contains(&self.new_sub_mission_stage.as_str())
+                                    {
+                                        self.new_sub_mission_stage = (*selected).to_owned();
                                     }
                                     ui.horizontal(|ui| {
                                         egui::ComboBox::from_id_salt(("subproject-stage", project.id))
                                             .selected_text(&self.new_sub_mission_stage)
                                             .show_ui(ui, |ui| {
-                                                for stage in SUB_MISSION_STAGES.iter().filter(|stage| !project.sub_missions.iter().any(|mission| mission.stage == **stage)) {
-                                                    ui.selectable_value(&mut self.new_sub_mission_stage, (*stage).to_string(), *stage);
+                                                for stage in &available_stages {
+                                                    ui.selectable_value(&mut self.new_sub_mission_stage, (*stage).to_owned(), *stage);
                                                 }
                                             });
                                         if ui.button(" Ajouter une mission ").clicked() {
@@ -2132,13 +2156,11 @@ impl eframe::App for TrackerApp {
         if open_about {
             self.about_open = true;
         }
-        if add_requested {
-            if let Some(value) = parse_euros(&self.new_valuation) {
-                let name = self.new_name.trim().to_owned();
-                self.add_project(name, value);
-                self.new_name.clear();
-                self.new_valuation.clear();
-            }
+        if add_requested && let Some(value) = parse_euros(&self.new_valuation) {
+            let name = self.new_name.trim().to_owned();
+            self.add_project(name, value);
+            self.new_name.clear();
+            self.new_valuation.clear();
         }
         if let Some((id, sub_mission_stage, change)) = project_action {
             self.update_project(id, move |project| {
@@ -2634,6 +2656,77 @@ mod tests {
         assert!(valid_refresh(60));
         assert!(!valid_refresh(0));
         assert!(!valid_refresh(61));
+    }
+
+    #[test]
+    fn project_totals_preserve_mission_priority_and_worked_value_rules() {
+        let projects = [
+            Project {
+                name: "Zulu".to_owned(),
+                valuation: 100.0,
+                hours: 2,
+                ..Project::default()
+            },
+            Project {
+                name: "Alpha".to_owned(),
+                valuation: 1_000.0,
+                hours: 20,
+                sub_missions: vec![
+                    SubMission {
+                        stage: "Esquisse".to_owned(),
+                        valuation: 50.0,
+                        hours: 1,
+                    },
+                    SubMission {
+                        stage: "Projet".to_owned(),
+                        valuation: 200.0,
+                        hours: 0,
+                    },
+                ],
+                ..Project::default()
+            },
+        ];
+
+        assert_eq!(
+            project_totals(&projects[0]),
+            ProjectTotals {
+                hours: 2,
+                valuation: 100.0,
+                worked_valuation: 100.0,
+            }
+        );
+        assert_eq!(
+            project_totals(&projects[1]),
+            ProjectTotals {
+                hours: 1,
+                valuation: 250.0,
+                worked_valuation: 50.0,
+            }
+        );
+        let (totals, sorted_projects) = projects_with_totals(&projects, false);
+        assert_eq!(
+            totals,
+            ProjectTotals {
+                hours: 3,
+                valuation: 350.0,
+                worked_valuation: 150.0,
+            }
+        );
+        assert_eq!(
+            sorted_projects
+                .iter()
+                .map(|(project, _)| project.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Alpha", "Zulu"]
+        );
+        let (_, descending_projects) = projects_with_totals(&projects, true);
+        assert_eq!(
+            descending_projects
+                .iter()
+                .map(|(project, _)| project.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Zulu", "Alpha"]
+        );
     }
 
     #[test]
