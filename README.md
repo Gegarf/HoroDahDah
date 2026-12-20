@@ -1,10 +1,12 @@
 ## HoroDahDah — Suivi partagé
 
-Application de bureau Windows en Rust conçue pour les cabinets d’architectes d’intérieur. Elle permet de suivre le temps passé et d’évaluer la rentabilité des projets de l’année en cours à partir d’un fichier XML partagé. Chaque poste exécute l’application localement.
+Application de bureau Windows en Rust conçue pour les cabinets d’architectes d’intérieur. Elle permet de suivre le temps passé et d’évaluer la rentabilité des projets de l’année en cours à partir d’un fichier JSON partagé. Chaque poste exécute l’application localement.
 
 ## Démarrage et configuration
 
-    Fenêtre Options : ne s’ouvre pas au démarrage. Cliquez sur Options pour renseigner le chemin SMB commun vers le fichier partagé (ex. \\NAS\Projets\projets.xml), régler l’intervalle d’actualisation (5 secondes par défaut), puis cliquer sur Enregistrer.
+    Fenêtre Options : ne s’ouvre pas au démarrage. Cliquez sur Options pour renseigner le chemin SMB commun vers le fichier partagé (ex. \\NAS\Projets\projets.json), régler l’intervalle d’actualisation (5 secondes par défaut), puis cliquer sur Enregistrer.
+
+    Migration : si les options pointent encore vers un fichier projets.xml, l’application le convertit au démarrage vers un fichier projets.json voisin et actualise le chemin enregistré. Le XML source est conservé. Un ancien chemin XML saisi dans Options est également converti ; les nouvelles données sont ensuite enregistrées en JSON.
 
     Sauvegarde des options : les préférences sont enregistrées dans le profil Windows de l’utilisateur, quel que soit le dossier de lancement. Un éventuel ancien options.json présent dans le dossier de lancement est repris automatiquement.
 

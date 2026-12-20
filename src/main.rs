@@ -27,13 +27,10 @@ const SUB_MISSION_STAGES: [&str; 5] = [
 // Mission individuelle d'un projet.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct SubMission {
-    #[serde(rename = "etape")]
     stage: String,
-    #[serde(rename = "description")]
-    description: String,
-    #[serde(default, rename = "valorisation")]
+    #[serde(default)]
     valuation: f64,
-    #[serde(default, rename = "heures")]
+    #[serde(default)]
     hours: u32,
 }
 
@@ -43,28 +40,47 @@ struct SubMission {
 struct Project {
     #[serde(default)]
     id: u64,
+    name: String,
+    valuation: f64,
+    hours: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    notes: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sub_missions: Vec<SubMission>,
+}
+
+// Structures de compatibilité pour lire les fichiers XML des anciennes versions.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename = "projets")]
+struct LegacyProjectStore {
+    #[serde(rename = "projet", default)]
+    projects: Vec<LegacyProject>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct LegacyProject {
+    #[serde(default)]
+    id: u64,
     #[serde(rename = "nom")]
     name: String,
     #[serde(rename = "valorisation")]
     valuation: f64,
     #[serde(rename = "heures")]
     hours: u32,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
     notes: String,
-    #[serde(
-        default,
-        rename = "sous_missions",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    sub_missions: Vec<SubMission>,
+    #[serde(default, rename = "sous_missions")]
+    sub_missions: Vec<LegacySubMission>,
 }
 
-// Conteneur XML racine attendu lors de la lecture du fichier partagé.
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(rename = "projets")]
-struct ProjectStore {
-    #[serde(rename = "projet", default)]
-    projects: Vec<Project>,
+#[derive(Debug, Default, Deserialize)]
+struct LegacySubMission {
+    #[serde(rename = "etape")]
+    stage: String,
+    #[serde(default, rename = "valorisation")]
+    valuation: f64,
+    #[serde(default, rename = "heures")]
+    hours: u32,
 }
 
 #[derive(Deserialize)]
@@ -93,16 +109,19 @@ struct Settings {
     dark_mode: bool,
     #[serde(default)]
     sort_descending: bool,
+    #[serde(default)]
+    maximized: bool,
 }
 
 impl Default for Settings {
     // Fournit les préférences initiales utilisées lors d’une première ouverture.
     fn default() -> Self {
         Self {
-            data_path: "projets.xml".to_owned(),
+            data_path: "projets.json".to_owned(),
             refresh_seconds: 5,
             dark_mode: false,
             sort_descending: false,
+            maximized: false,
         }
     }
 }
@@ -133,6 +152,9 @@ struct TrackerApp {
     new_valuation: String,
     settings: Settings,
     settings_path: PathBuf,
+    window_restore_pending: Option<bool>,
+    window_restore_requested: bool,
+    last_maximized: Option<bool>,
     options_path: String,
     options_refresh: u64,
     options_sort_descending: bool,
@@ -168,7 +190,7 @@ impl TrackerApp {
                 Err(error)
             }
         });
-        let (settings, mut message) = match stored_settings {
+        let (mut settings, mut message) = match stored_settings {
             Ok(text) => match serde_json::from_str::<Settings>(&text) {
                 Ok(settings)
                     if valid_refresh(settings.refresh_seconds)
@@ -200,13 +222,33 @@ impl TrackerApp {
                 Ok(loaded) => projects = loaded,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => {
-                    message = Some((format!("Impossible de lire le fichier XML : {error}"), true))
+                    message = Some((format!("Impossible de lire les projets : {error}"), true))
+                }
+            }
+        }
+        if settings.data_path.to_ascii_lowercase().ends_with(".xml") {
+            match migrate_legacy_projects(Path::new(&settings.data_path), &projects) {
+                Ok((path, loaded)) => {
+                    projects = loaded;
+                    settings.data_path = path.to_string_lossy().into_owned();
+                    if let Err(error) = write_settings_file(&settings_path, &settings) {
+                        message = Some((
+                            format!(
+                                "Projets migrés en JSON, mais impossible d’enregistrer le nouveau chemin : {error}"
+                            ),
+                            true,
+                        ));
+                    }
+                }
+                Err(error) => {
+                    message = Some((format!("Migration des projets impossible : {error}"), true))
                 }
             }
         }
         let options_path = settings.data_path.clone();
         let options_refresh = settings.refresh_seconds;
         let options_sort_descending = settings.sort_descending;
+        let window_restore_pending = Some(settings.maximized);
         let mut app = Self {
             app_icon,
             projects,
@@ -219,6 +261,9 @@ impl TrackerApp {
             new_valuation: String::new(),
             settings,
             settings_path,
+            window_restore_pending,
+            window_restore_requested: false,
+            last_maximized: None,
             options_path,
             options_refresh,
             options_sort_descending,
@@ -252,6 +297,45 @@ impl TrackerApp {
         write_settings_file(&self.settings_path, settings)
     }
 
+    // Restaure et mémorise uniquement l'état maximisé de la fenêtre.
+    fn sync_maximized_state(&mut self, ctx: &egui::Context) {
+        let current_maximized = ctx.input(|input| input.viewport().maximized);
+        if let Some(expected) = self.window_restore_pending {
+            if !self.window_restore_requested {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(expected));
+                self.window_restore_requested = true;
+            }
+            if current_maximized == Some(expected) {
+                self.window_restore_pending = None;
+                self.last_maximized = Some(expected);
+            }
+            return;
+        }
+
+        let Some(maximized) = current_maximized else {
+            return;
+        };
+        if self.last_maximized == Some(maximized) {
+            return;
+        }
+        self.last_maximized = Some(maximized);
+        if self.settings.maximized == maximized {
+            return;
+        }
+
+        let updated_settings = Settings {
+            maximized,
+            ..self.settings.clone()
+        };
+        self.settings = updated_settings.clone();
+        if let Err(error) = self.save_settings(&updated_settings) {
+            self.show_message(
+                format!("Impossible d’enregistrer l’état de la fenêtre : {error}"),
+                true,
+            );
+        }
+    }
+
     // Recharge les données depuis le fichier partagé configuré.
     fn refresh_projects(&mut self) {
         match read_projects(Path::new(&self.settings.data_path)) {
@@ -274,7 +358,7 @@ impl TrackerApp {
         self.update_project_with_feedback(id, change, false);
     }
 
-    // Centralise l’écriture du XML partagé et la mise à jour de l’état affiché.
+    // Centralise l’écriture du fichier partagé et la mise à jour de l’état affiché.
     fn update_project_with_feedback(
         &mut self,
         id: u64,
@@ -282,7 +366,7 @@ impl TrackerApp {
         show_success: bool,
     ) {
         let path = PathBuf::from(&self.settings.data_path);
-        // Cette opération lit, modifie puis réécrit intégralement le fichier XML partagé.
+        // Cette opération lit, modifie puis réécrit intégralement le fichier partagé.
         match update_projects(&path, |projects| {
             let project = projects
                 .iter_mut()
@@ -358,43 +442,61 @@ impl TrackerApp {
         }
     }
 
-    // Valide le nouveau fichier XML, charge ses projets et sauvegarde les préférences.
+    // Valide le nouveau fichier, migre les anciens XML et sauvegarde les préférences.
     fn apply_options(&mut self) {
         let data_path = self.options_path.trim();
-        if data_path.is_empty() || !data_path.to_ascii_lowercase().ends_with(".xml") {
+        let is_legacy_xml = data_path.to_ascii_lowercase().ends_with(".xml");
+        if data_path.is_empty()
+            || (!is_legacy_xml && !data_path.to_ascii_lowercase().ends_with(".json"))
+        {
             self.options_message = Some((
-                "Indiquez le chemin complet d’un fichier qui se termine par .xml.".to_owned(),
+                "Indiquez le chemin complet d’un fichier qui se termine par .json ou .xml."
+                    .to_owned(),
                 true,
             ));
             return;
         }
         let refresh_seconds = self.options_refresh;
-        let path = PathBuf::from(data_path);
-        let new_projects = match read_projects(&path) {
-            Ok(projects) => projects,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if let Err(error) = write_projects(&path, &self.projects) {
+        let requested_path = PathBuf::from(data_path);
+        let (path, new_projects) = if is_legacy_xml {
+            match migrate_legacy_projects(&requested_path, &self.projects) {
+                Ok(migrated) => migrated,
+                Err(error) => {
                     self.options_message = Some((
-                        format!("Chemin SMB inaccessible ou fichier XML invalide : {error}"),
+                        format!("Chemin inaccessible ou fichier XML invalide : {error}"),
                         true,
                     ));
                     return;
                 }
-                self.projects.clone()
             }
-            Err(error) => {
-                self.options_message = Some((
-                    format!("Chemin SMB inaccessible ou fichier XML invalide : {error}"),
-                    true,
-                ));
-                return;
+        } else {
+            match read_projects(&requested_path) {
+                Ok(projects) => (requested_path, projects),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    if let Err(error) = write_projects(&requested_path, &self.projects) {
+                        self.options_message = Some((
+                            format!("Chemin SMB inaccessible ou fichier JSON invalide : {error}"),
+                            true,
+                        ));
+                        return;
+                    }
+                    (requested_path, self.projects.clone())
+                }
+                Err(error) => {
+                    self.options_message = Some((
+                        format!("Chemin SMB inaccessible ou fichier JSON invalide : {error}"),
+                        true,
+                    ));
+                    return;
+                }
             }
         };
         let updated_settings = Settings {
-            data_path: data_path.to_owned(),
+            data_path: path.to_string_lossy().into_owned(),
             refresh_seconds,
             dark_mode: self.settings.dark_mode,
             sort_descending: self.options_sort_descending,
+            maximized: self.settings.maximized,
         };
         if let Err(error) = self.save_settings(&updated_settings) {
             self.options_message = Some((
@@ -403,6 +505,7 @@ impl TrackerApp {
             ));
             return;
         }
+        self.options_path = updated_settings.data_path.clone();
         self.settings = updated_settings;
         self.projects = new_projects;
         self.last_refresh = Instant::now();
@@ -417,6 +520,7 @@ impl TrackerApp {
             refresh_seconds,
             dark_mode: self.settings.dark_mode,
             sort_descending: self.options_sort_descending,
+            maximized: self.settings.maximized,
         };
         match self.save_settings(&updated_settings) {
             Ok(()) => {
@@ -1355,38 +1459,106 @@ fn valid_refresh(seconds: u64) -> bool {
     (1..=60).contains(&seconds)
 }
 
-// Décode le fichier XML partagé et attribue un identifiant aux anciens projets sans identifiant.
+// Décode l'ancien format XML et attribue un identifiant aux projets qui en sont dépourvus.
 fn parse_xml(contents: &str) -> io::Result<Vec<Project>> {
-    let mut store: ProjectStore = quick_xml::de::from_str(contents)
+    let store: LegacyProjectStore = quick_xml::de::from_str(contents)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    for (index, project) in store.projects.iter_mut().enumerate() {
-        if project.id == 0 {
-            project.id = index as u64 + 1;
-        }
-    }
-    Ok(store.projects)
+    Ok(store
+        .projects
+        .into_iter()
+        .enumerate()
+        .map(|(index, project)| Project {
+            id: if project.id == 0 {
+                index as u64 + 1
+            } else {
+                project.id
+            },
+            name: project.name,
+            valuation: project.valuation,
+            hours: project.hours,
+            notes: project.notes,
+            sub_missions: project
+                .sub_missions
+                .into_iter()
+                .map(|mission| SubMission {
+                    stage: mission.stage,
+                    valuation: mission.valuation,
+                    hours: mission.hours,
+                })
+                .collect(),
+        })
+        .collect())
 }
 
-// Lit et décode le fichier XML des projets.
+// Lit et décode le fichier JSON ou, temporairement, l'ancien format XML.
 fn read_projects(path: &Path) -> io::Result<Vec<Project>> {
-    parse_xml(&fs::read_to_string(path)?)
+    let contents = fs::read_to_string(path)?;
+    if path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("xml"))
+    {
+        parse_xml(&contents)
+    } else {
+        serde_json::from_str(&contents)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    }
 }
 
-// Sérialise les projets au format XML partagé attendu.
+// Sérialise les projets au format JSON partagé.
 fn write_projects(path: &Path, projects: &[Project]) -> io::Result<()> {
-    let contents = quick_xml::se::to_string(&ProjectStore {
-        projects: projects.to_vec(),
-    })
-    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{contents}\n");
-    fs::write(path, xml)
+    let contents = serde_json::to_string_pretty(projects)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, format!("{contents}\n"))
 }
 
-// Ouvre le fichier partagé, applique une modification atomique en mémoire puis sauvegarde le XML.
+// Convertit un ancien XML vers son fichier JSON voisin sans écraser un JSON existant.
+fn migrate_legacy_projects(
+    path: &Path,
+    fallback_projects: &[Project],
+) -> io::Result<(PathBuf, Vec<Project>)> {
+    if !path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("xml"))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "le fichier source doit avoir l’extension .xml",
+        ));
+    }
+    let json_path = path.with_extension("json");
+    if json_path.exists() {
+        return Ok((json_path.clone(), read_projects(&json_path)?));
+    }
+    let projects = match read_projects(path) {
+        Ok(projects) => projects,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fallback_projects.to_vec(),
+        Err(error) => return Err(error),
+    };
+    write_projects(&json_path, &projects)?;
+    Ok((json_path, projects))
+}
+
+// Ouvre le fichier partagé, applique une modification en mémoire puis sauvegarde le JSON.
 fn update_projects(
     path: &Path,
     update: impl FnOnce(&mut Vec<Project>) -> Result<(), String>,
 ) -> Result<Vec<Project>, Box<dyn Error>> {
+    if path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("xml"))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "le fichier XML doit être migré avant toute modification",
+        )
+        .into());
+    }
     let mut projects = match read_projects(path) {
         Ok(projects) => projects,
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
@@ -1403,6 +1575,7 @@ impl eframe::App for TrackerApp {
         // Une frame représente un rendu de l'interface.
         // Les actions sont collectées pendant le rendu puis appliquées ensuite au modèle.
         self.frame_count += 1;
+        self.sync_maximized_state(ctx);
 
         if !self.options_open
             && self.last_refresh.elapsed() >= Duration::from_secs(self.settings.refresh_seconds)
@@ -1577,7 +1750,7 @@ impl eframe::App for TrackerApp {
                     egui::Frame::group(ui.style()).fill(surface_color(self.settings.dark_mode)).inner_margin(egui::Margin::same(22.0)).show(ui, |ui| {
                         ui.vertical_centered(|ui| {
                             ui.label(egui::RichText::new("Votre espace est prêt").size(18.0).strong());
-                            ui.label(egui::RichText::new("Ajoutez un projet, ou choisissez le fichier XML du NAS dans Options.").color(egui::Color32::from_gray(165)));
+                            ui.label(egui::RichText::new("Ajoutez un projet, ou choisissez le fichier JSON du NAS dans Options.").color(egui::Color32::from_gray(165)));
                         });
                     });
                 }
@@ -1595,38 +1768,51 @@ impl eframe::App for TrackerApp {
 
 
                             // --- Titre du projet avec flèche vectorielle dynamique ---
-                            let display_text = format!("      {}", project.name);
-                            let title_is_hovered = self.hovered_project == Some(project.id);
                             let is_open = self.expanded_project == Some(project.id);
-                            let project_title = ui
+                            let title_is_hovered = self.hovered_project == Some(project.id);
+                            let (arrow_rect, title_rect) = ui
                                 .allocate_ui_with_layout(
                                     egui::vec2(ui.available_width(), 24.0),
                                     egui::Layout::left_to_right(egui::Align::Center),
                                     |ui| {
-                                        ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(display_text)
-                                                    .size(16.0)
-                                                    .strong()
-                                                    .color(if title_is_hovered || is_open {
-                                                        egui::Color32::from_rgb(183, 146, 0)
-                                                    } else {
-                                                        foreground_color(self.settings.dark_mode)
-                                                    }),
+                                        let arrow_rect = ui
+                                            .allocate_exact_size(
+                                                egui::vec2(20.0, 24.0),
+                                                egui::Sense::hover(),
                                             )
-                                            .truncate()
-                                            .sense(egui::Sense::click()),
-                                        )
+                                            .0;
+                                        let title_rect = ui
+                                            .add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&project.name)
+                                                        .size(16.0)
+                                                        .strong()
+                                                        .color(if title_is_hovered || is_open {
+                                                            egui::Color32::from_rgb(183, 146, 0)
+                                                        } else {
+                                                            foreground_color(
+                                                                self.settings.dark_mode,
+                                                            )
+                                                        }),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .rect;
+                                        (arrow_rect, title_rect)
                                     },
                                 )
                                 .inner;
+                            let project_title = ui.interact(
+                                arrow_rect.union(title_rect),
+                                ui.make_persistent_id(("project-title", project.id)),
+                                egui::Sense::click(),
+                            );
                             let title_is_pointed = project_title.hovered();
                             if title_is_pointed {
                                 hovered_project = Some(project.id);
                             }
 
-                            let rect = project_title.rect;
-                            let arrow_center = egui::pos2(rect.min.x + 10.0, rect.center().y);
+                            let arrow_center = arrow_rect.center();
 
                             let triangle_points = if is_open || title_is_pointed {
 
@@ -2000,7 +2186,6 @@ impl eframe::App for TrackerApp {
                 }
                 project.sub_missions.push(SubMission {
                     stage,
-                    description: String::new(),
                     valuation: 0.0,
                     hours: 0,
                 });
@@ -2170,8 +2355,12 @@ impl TrackerApp {
                         self.settings.dark_mode,
                     );
                     popup_section(ui, "FICHIER DE DONNÉES PARTAGÉ");
-                    ui.label("Chemin SMB vers le fichier XML");
-                    let path_response = ui.add(egui::TextEdit::singleline(&mut self.options_path).hint_text(r"\\NAS\Partage\projets.xml").desired_width(f32::INFINITY));
+                    ui.label("Chemin vers le fichier des projets.");
+                    let path_response = ui.add(
+                        egui::TextEdit::singleline(&mut self.options_path)
+                            .hint_text(r"\\NAS\Partage\projets.json")
+                            .desired_width(f32::INFINITY),
+                    );
                     if path_response.changed() {
                         self.options_path_dirty = true;
                     }
@@ -2448,32 +2637,102 @@ mod tests {
     }
 
     #[test]
-    // Vérifie que les projets XML sans champ de commentaire restent lisibles.
-    fn projects_without_notes_remain_compatible() {
+    fn existing_settings_default_to_windowed_and_persist_maximized_state() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"data_path":"projets.json","refresh_seconds":5}"#).unwrap();
+        assert!(!settings.maximized);
+
+        settings.maximized = true;
+        let serialized = serde_json::to_value(settings).unwrap();
+        assert_eq!(serialized["maximized"], true);
+    }
+
+    #[test]
+    // Vérifie que les projets XML historiques et leurs sous-missions restent lisibles.
+    fn legacy_xml_projects_remain_compatible_without_sub_mission_descriptions() {
         let projects = parse_xml(
-            "<projets><projet><id>1</id><nom>Projet</nom><valorisation>100</valorisation><heures>2</heures></projet></projets>",
+            "<projets><projet><id>1</id><nom>Projet</nom><valorisation>100</valorisation><heures>2</heures><sous_missions><etape>Esquisse</etape><description>À ignorer</description><valorisation>50</valorisation><heures>1</heures></sous_missions></projet></projets>",
         )
         .unwrap();
 
         assert_eq!(projects[0].notes, "");
+        assert_eq!(projects[0].sub_missions[0].stage, "Esquisse");
+        assert_eq!(projects[0].sub_missions[0].valuation, 50.0);
     }
 
     #[test]
-    // Vérifie que les commentaires survivent à une sérialisation XML complète.
-    fn project_notes_round_trip_through_xml() {
-        let notes = "Repérage & conception\nÀ finaliser";
-        let xml = quick_xml::se::to_string(&ProjectStore {
-            projects: vec![Project {
-                id: 1,
-                name: "Projet".to_owned(),
-                notes: notes.to_owned(),
-                ..Project::default()
+    // Vérifie que les données projets et missions sont conservées en JSON.
+    fn projects_round_trip_through_json_without_sub_mission_description() {
+        let projects = vec![Project {
+            id: 1,
+            name: "Projet".to_owned(),
+            notes: "Repérage & conception\nÀ finaliser".to_owned(),
+            sub_missions: vec![SubMission {
+                stage: "Esquisse".to_owned(),
+                valuation: 50.0,
+                hours: 1,
             }],
-        })
+            ..Project::default()
+        }];
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "horodahdah-projects-{}-{}.json",
+            std::process::id(),
+            unique
+        ));
+
+        write_projects(&path, &projects).unwrap();
+        let contents = fs::read_to_string(&path).unwrap();
+        let decoded = read_projects(&path).unwrap();
+        fs::remove_file(path).unwrap();
+
+        assert_eq!(decoded, projects);
+        assert!(!contents.contains("description"));
+    }
+
+    #[test]
+    // Vérifie que le XML actif est converti en JSON et que le XML reste intact.
+    fn legacy_xml_migrates_to_a_json_sibling() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "horodahdah-migration-{}-{}",
+            std::process::id(),
+            unique
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let xml_path = base.join("projets.xml");
+        let json_path = base.join("projets.json");
+        fs::write(
+            &xml_path,
+            "<projets><projet><nom>Projet</nom><valorisation>100</valorisation><heures>2</heures></projet></projets>",
+        )
         .unwrap();
 
-        let projects = parse_xml(&xml).unwrap();
-        assert_eq!(projects[0].notes, notes);
+        let (migrated_path, projects) = migrate_legacy_projects(&xml_path, &[]).unwrap();
+        assert_eq!(migrated_path, json_path);
+        assert_eq!(projects[0].id, 1);
+        assert!(
+            fs::read_to_string(&xml_path)
+                .unwrap()
+                .starts_with("<projets>")
+        );
+        assert_eq!(read_projects(&json_path).unwrap(), projects);
+
+        fs::write(
+            &xml_path,
+            "<projets><projet><nom>Autre projet</nom><valorisation>200</valorisation><heures>4</heures></projet></projets>",
+        )
+        .unwrap();
+        let (_, existing_projects) = migrate_legacy_projects(&xml_path, &[]).unwrap();
+        assert_eq!(existing_projects, projects);
+
+        fs::remove_dir_all(base).unwrap();
     }
 }
 
