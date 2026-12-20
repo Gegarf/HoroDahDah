@@ -13,6 +13,66 @@ use std::{
     time::{Duration, Instant},
 };
 
+const ACCENT_COLOR: egui::Color32 = egui::Color32::from_rgb(183, 146, 0);
+
+#[derive(Clone, Copy)]
+struct ThemePalette {
+    dark_mode: bool,
+    panel_fill: egui::Color32,
+    surface_fill: egui::Color32,
+    foreground: egui::Color32,
+    summary_stroke: egui::Color32,
+    worked_hours_fill: egui::Color32,
+    worked_hours_foreground: egui::Color32,
+    low_rate: (egui::Color32, egui::Color32),
+    valid_rate: (egui::Color32, egui::Color32),
+    missing_rate: (egui::Color32, egui::Color32),
+}
+
+const DARK_THEME: ThemePalette = ThemePalette {
+    dark_mode: true,
+    panel_fill: egui::Color32::from_rgb(27, 27, 32),
+    surface_fill: egui::Color32::from_rgb(39, 39, 45),
+    foreground: egui::Color32::from_rgb(240, 235, 226),
+    summary_stroke: egui::Color32::from_rgb(67, 65, 60),
+    worked_hours_fill: egui::Color32::from_rgb(58, 53, 42),
+    worked_hours_foreground: egui::Color32::from_rgb(247, 215, 136),
+    low_rate: (
+        egui::Color32::from_rgb(70, 35, 35),
+        egui::Color32::from_rgb(255, 140, 140),
+    ),
+    valid_rate: (
+        egui::Color32::from_rgb(34, 52, 42),
+        egui::Color32::from_rgb(140, 230, 170),
+    ),
+    missing_rate: (
+        egui::Color32::from_rgb(45, 45, 50),
+        egui::Color32::from_gray(160),
+    ),
+};
+
+const LIGHT_THEME: ThemePalette = ThemePalette {
+    dark_mode: false,
+    panel_fill: egui::Color32::from_rgb(249, 237, 230),
+    surface_fill: egui::Color32::from_rgb(250, 245, 239),
+    foreground: egui::Color32::from_rgb(35, 31, 27),
+    summary_stroke: egui::Color32::from_rgb(230, 217, 203),
+    worked_hours_fill: egui::Color32::from_rgb(244, 232, 208),
+    worked_hours_foreground: egui::Color32::from_rgb(103, 79, 10),
+    low_rate: (
+        egui::Color32::from_rgb(255, 230, 230),
+        egui::Color32::from_rgb(210, 40, 40),
+    ),
+    valid_rate: (
+        egui::Color32::from_rgb(230, 246, 236),
+        egui::Color32::from_rgb(24, 128, 56),
+    ),
+    missing_rate: (
+        egui::Color32::from_rgb(240, 238, 235),
+        egui::Color32::from_gray(120),
+    ),
+};
+
 // Seuil utilisé pour signaler visuellement un taux horaire faible.
 const LOW_HOURLY_RATE_EUR: f64 = 80.0;
 // Étapes disponibles lors de l'ajout d'une mission à un projet.
@@ -648,15 +708,10 @@ impl TrackerApp {
                     draw_about_icon(
                         ui.painter(),
                         icon_rect,
-                        egui::Color32::from_rgb(183, 146, 0),
+                        ACCENT_COLOR,
                     );
                     ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new("HoroDahDah")
-                            .size(25.0)
-                            .strong()
-                            .color(foreground_color(self.settings.dark_mode)),
-                    );
+                    ui.label(egui::RichText::new("HoroDahDah").size(25.0).strong());
                     ui.add_space(3.0);
                     ui.label(
                         egui::RichText::new("Votre suivi de projets, simplement.")
@@ -670,7 +725,7 @@ impl TrackerApp {
                         egui::RichText::new(format!("VERSION {}", env!("CARGO_PKG_VERSION")))
                             .size(11.0)
                             .strong()
-                            .color(egui::Color32::from_rgb(183, 146, 0)),
+                            .color(ACCENT_COLOR),
                     );
                     ui.add_space(14.0);
                     let checking = self.update_check_receiver.is_some();
@@ -685,7 +740,7 @@ impl TrackerApp {
                                 } else {
                                     "Mise à jour"
                                 })
-                                .fill(egui::Color32::from_rgb(183, 146, 0))
+                                .fill(ACCENT_COLOR)
                                 .min_size(egui::vec2(250.0, 38.0)),
                             )
                             .clicked();
@@ -777,7 +832,6 @@ impl TrackerApp {
                             ui,
                             "Modifier le projet",
                             "Ajustez les informations principales du projet.",
-                            self.settings.dark_mode,
                         );
                         popup_section(ui, "INFORMATIONS DU PROJET");
                         ui.label(egui::RichText::new("Nom du projet").strong());
@@ -851,7 +905,6 @@ impl TrackerApp {
                             ui,
                             "Notes du projet",
                             &format!("Projet : {}", notes.project_name),
-                            self.settings.dark_mode,
                         );
                         popup_section(ui, "COMMENTAIRES");
                         let editor_height = (ui.available_height() - 32.0).max(140.0);
@@ -967,48 +1020,34 @@ fn worked_hours_label(hours: u32) -> String {
     }
 }
 
+impl ThemePalette {
+    fn for_mode(dark_mode: bool) -> Self {
+        if dark_mode {
+            DARK_THEME
+        } else {
+            LIGHT_THEME
+        }
+    }
+
+    fn rate_colors(self, is_low: bool, has_rate: bool) -> (egui::Color32, egui::Color32) {
+        if is_low {
+            self.low_rate
+        } else if has_rate {
+            self.valid_rate
+        } else {
+            self.missing_rate
+        }
+    }
+}
+
 // Affiche un taux horaire ou un indicateur quand aucun calcul n’est possible.
-fn draw_hourly_rate_value(ui: &mut egui::Ui, hourly_rate: Option<f64>, dark_mode: bool) {
+fn draw_hourly_rate_value(ui: &mut egui::Ui, hourly_rate: Option<f64>, palette: ThemePalette) {
     // Affiche le taux dans un badge coloré selon le thème et le seuil d'alerte.
     let rate_is_low = hourly_rate.is_some_and(is_below_hourly_rate);
     let rate_text = hourly_rate
         .map(format_rate)
         .unwrap_or_else(|| "—".to_owned());
-    let (badge_bg, badge_fg) = if rate_is_low {
-        if dark_mode {
-            (
-                egui::Color32::from_rgb(70, 35, 35),
-                egui::Color32::from_rgb(255, 140, 140),
-            )
-        } else {
-            (
-                egui::Color32::from_rgb(255, 230, 230),
-                egui::Color32::from_rgb(210, 40, 40),
-            )
-        }
-    } else if hourly_rate.is_some() {
-        if dark_mode {
-            (
-                egui::Color32::from_rgb(34, 52, 42),
-                egui::Color32::from_rgb(140, 230, 170),
-            )
-        } else {
-            (
-                egui::Color32::from_rgb(230, 246, 236),
-                egui::Color32::from_rgb(24, 128, 56),
-            )
-        }
-    } else if dark_mode {
-        (
-            egui::Color32::from_rgb(45, 45, 50),
-            egui::Color32::from_gray(160),
-        )
-    } else {
-        (
-            egui::Color32::from_rgb(240, 238, 235),
-            egui::Color32::from_gray(120),
-        )
-    };
+    let (badge_bg, badge_fg) = palette.rate_colors(rate_is_low, hourly_rate.is_some());
 
     egui::Frame::none()
         .fill(badge_bg)
@@ -1028,7 +1067,7 @@ fn draw_hourly_rate_value(ui: &mut egui::Ui, hourly_rate: Option<f64>, dark_mode
 }
 
 // Présente le taux horaire d’un projet avec son libellé et son indicateur visuel.
-fn draw_project_hourly_rate(ui: &mut egui::Ui, hourly_rate: Option<f64>, dark_mode: bool) {
+fn draw_project_hourly_rate(ui: &mut egui::Ui, hourly_rate: Option<f64>, palette: ThemePalette) {
     ui.vertical_centered(|ui| {
         ui.label(
             egui::RichText::new("TAUX HORAIRE")
@@ -1036,42 +1075,20 @@ fn draw_project_hourly_rate(ui: &mut egui::Ui, hourly_rate: Option<f64>, dark_mo
                 .strong()
                 .color(egui::Color32::from_gray(145)),
         );
-        draw_hourly_rate_value(ui, hourly_rate, dark_mode);
+        draw_hourly_rate_value(ui, hourly_rate, palette);
     });
 }
 
-// Choisit la couleur de fond des surfaces selon le thème actif.
-fn surface_color(dark_mode: bool) -> egui::Color32 {
-    if dark_mode {
-        egui::Color32::from_rgb(39, 39, 45)
-    } else {
-        egui::Color32::from_rgb(250, 245, 239)
-    }
-}
-
-// Choisit la couleur de texte adaptée au thème actif.
-fn foreground_color(dark_mode: bool) -> egui::Color32 {
-    if dark_mode {
-        egui::Color32::from_rgb(240, 235, 226)
-    } else {
-        egui::Color32::from_rgb(35, 31, 27)
-    }
-}
-
 // Configure les couleurs et arrondis communs à toute l'interface.
-fn apply_visuals(ctx: &egui::Context, dark_mode: bool) {
-    let mut visuals = if dark_mode {
+fn apply_visuals(ctx: &egui::Context, palette: ThemePalette) {
+    let mut visuals = if palette.dark_mode {
         egui::Visuals::dark()
     } else {
         egui::Visuals::light()
     };
-    visuals.panel_fill = if dark_mode {
-        egui::Color32::from_rgb(27, 27, 32)
-    } else {
-        egui::Color32::from_rgb(249, 237, 230)
-    };
-    visuals.window_fill = surface_color(dark_mode);
-    visuals.override_text_color = Some(foreground_color(dark_mode));
+    visuals.panel_fill = palette.panel_fill;
+    visuals.window_fill = palette.surface_fill;
+    visuals.override_text_color = Some(palette.foreground);
     let rounding = egui::Rounding::same(12.0);
     visuals.window_rounding = rounding;
     visuals.menu_rounding = rounding;
@@ -1094,13 +1111,8 @@ fn popup_frame(ctx: &egui::Context) -> egui::Frame {
 }
 
 // Affiche le titre, le sous-titre et le séparateur des fenêtres modales.
-fn popup_heading(ui: &mut egui::Ui, title: &str, subtitle: &str, dark_mode: bool) {
-    ui.label(
-        egui::RichText::new(title)
-            .size(22.0)
-            .strong()
-            .color(foreground_color(dark_mode)),
-    );
+fn popup_heading(ui: &mut egui::Ui, title: &str, subtitle: &str) {
+    ui.label(egui::RichText::new(title).size(22.0).strong());
     ui.add_space(3.0);
     ui.label(
         egui::RichText::new(subtitle)
@@ -1118,7 +1130,7 @@ fn popup_section(ui: &mut egui::Ui, title: &str) {
         egui::RichText::new(title)
             .size(11.0)
             .strong()
-            .color(egui::Color32::from_rgb(183, 146, 0)),
+            .color(ACCENT_COLOR),
     );
     ui.add_space(8.0);
 }
@@ -1190,12 +1202,12 @@ fn draw_gear_icon(
 fn draw_theme_icon(
     painter: &egui::Painter,
     rect: egui::Rect,
-    dark_mode: bool,
+    theme: ThemePalette,
     color: egui::Color32,
     button_fill: egui::Color32,
 ) {
     let center = rect.center();
-    if dark_mode {
+    if theme.dark_mode {
         painter.circle_filled(center, 5.0, color);
         for step in 0..8 {
             let angle = step as f32 * std::f32::consts::TAU / 8.0;
@@ -1575,6 +1587,7 @@ impl eframe::App for TrackerApp {
         // Les actions sont collectées pendant le rendu puis appliquées ensuite au modèle.
         self.frame_count += 1;
         self.sync_maximized_state(ctx);
+        let theme = ThemePalette::for_mode(self.settings.dark_mode);
 
         if !self.options_open
             && self.last_refresh.elapsed() >= Duration::from_secs(self.settings.refresh_seconds)
@@ -1616,7 +1629,7 @@ impl eframe::App for TrackerApp {
             )
             .show(ctx, |ui| {
             egui::Frame::group(ui.style())
-                .fill(surface_color(self.settings.dark_mode))
+                .fill(theme.surface_fill)
                 .inner_margin(egui::Margin::same(14.0))
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
@@ -1628,7 +1641,7 @@ impl eframe::App for TrackerApp {
                                 egui::RichText::new("HoroDahDah")
                                     .size(24.0)
                                     .strong()
-                                    .color(egui::Color32::from_rgb(183, 146, 0)),
+                                    .color(ACCENT_COLOR),
                             );
                             ui.label(
                                 egui::RichText::new("Suivi des projets et du temps de travail")
@@ -1642,14 +1655,14 @@ impl eframe::App for TrackerApp {
                                 let control = ui.visuals().widgets.inactive.bg_fill;
                                 let update_available = self.available_update.is_some();
                                 let about_fill = if update_available {
-                                    egui::Color32::from_rgb(183, 146, 0)
+                                    ACCENT_COLOR
                                 } else {
                                     control
                                 };
                                 let icon_color = if update_available {
                                     egui::Color32::WHITE
                                 } else {
-                                    foreground_color(self.settings.dark_mode)
+                                    theme.foreground
                                 };
                                 let about = ui
                                     .add(
@@ -1662,12 +1675,12 @@ impl eframe::App for TrackerApp {
                                 if about.clicked() {
                                     open_about = true;
                                 }
-                                let theme_tooltip = if self.settings.dark_mode {
+                                let theme_tooltip = if theme.dark_mode {
                                     "Passer en mode clair"
                                 } else {
                                     "Passer en mode sombre"
                                 };
-                                let theme = ui
+                                let theme_button = ui
                                     .add(
                                         egui::Button::new("")
                                             .fill(control)
@@ -1676,12 +1689,12 @@ impl eframe::App for TrackerApp {
                                     .on_hover_text(theme_tooltip);
                                 draw_theme_icon(
                                     ui.painter(),
-                                    theme.rect,
-                                    self.settings.dark_mode,
-                                    egui::Color32::from_rgb(183, 146, 0),
+                                    theme_button.rect,
+                                    theme,
+                                    ACCENT_COLOR,
                                     control,
                                 );
-                                if theme.clicked() {
+                                if theme_button.clicked() {
                                     toggle_dark_mode = true;
                                 }
                                 let options = ui
@@ -1714,12 +1727,12 @@ impl eframe::App for TrackerApp {
             ui.add_space(15.0);
 
         egui::Frame::group(ui.style())
-            .fill(surface_color(self.settings.dark_mode))
+            .fill(theme.surface_fill)
             .inner_margin(egui::Margin::same(14.0))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width()); // <--- Force le cadre à prendre toute la largeur
 
-                ui.label(egui::RichText::new("AJOUTER UN PROJET").size(11.0).strong().color(egui::Color32::from_rgb(183, 146, 0)));
+                ui.label(egui::RichText::new("AJOUTER UN PROJET").size(11.0).strong().color(ACCENT_COLOR));
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Nom");
@@ -1728,7 +1741,7 @@ impl eframe::App for TrackerApp {
                     let value_response = ui.add(egui::TextEdit::singleline(&mut self.new_valuation).hint_text("1000").desired_width(100.0));
 
                     let valid = !self.new_name.trim().is_empty() && parse_euros(&self.new_valuation).is_some();
-                    let add_clicked = ui.add_enabled(valid, egui::Button::new(" Ajouter ").fill(egui::Color32::from_rgb(183, 146, 0))).clicked();
+                    let add_clicked = ui.add_enabled(valid, egui::Button::new(" Ajouter ").fill(ACCENT_COLOR)).clicked();
                     if should_add_project(valid, add_clicked, enter_pressed, name_response.has_focus() || value_response.has_focus()) {
                         add_requested = true;
                     }
@@ -1738,15 +1751,15 @@ impl eframe::App for TrackerApp {
 
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("PROJETS EN COURS").size(11.0).strong().color(egui::Color32::from_rgb(183, 146, 0)));
+                ui.label(egui::RichText::new("PROJETS EN COURS").size(11.0).strong().color(ACCENT_COLOR));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(self.settings.data_path.clone()).size(10.0).color(egui::Color32::from_gray(145)));
+                    ui.label(egui::RichText::new(&self.settings.data_path).size(10.0).color(egui::Color32::from_gray(145)));
                 });
             });
             ui.add_space(5.0);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if self.projects.is_empty() {
-                    egui::Frame::group(ui.style()).fill(surface_color(self.settings.dark_mode)).inner_margin(egui::Margin::same(22.0)).show(ui, |ui| {
+                    egui::Frame::group(ui.style()).fill(theme.surface_fill).inner_margin(egui::Margin::same(22.0)).show(ui, |ui| {
                         ui.vertical_centered(|ui| {
                             ui.label(egui::RichText::new("Votre espace est prêt").size(18.0).strong());
                             ui.label(egui::RichText::new("Ajoutez un projet, ou choisissez le fichier JSON du NAS dans Options.").color(egui::Color32::from_gray(165)));
@@ -1758,7 +1771,7 @@ impl eframe::App for TrackerApp {
                     let hours = project_totals.hours;
                     let valuation = project_totals.valuation;
                     let hourly_rate = (hours > 0).then(|| valuation / f64::from(hours));
-                    let project_row = egui::Frame::group(ui.style()).fill(surface_color(self.settings.dark_mode)).inner_margin(egui::Margin::same(11.0)).show(ui, |ui| {
+                    let project_row = egui::Frame::group(ui.style()).fill(theme.surface_fill).inner_margin(egui::Margin::same(11.0)).show(ui, |ui| {
                         ui.set_min_height(58.0);
                         ui.set_max_height(58.0);
                         ui.columns(4, |columns| {
@@ -1787,11 +1800,9 @@ impl eframe::App for TrackerApp {
                                                         .size(16.0)
                                                         .strong()
                                                         .color(if title_is_hovered || is_open {
-                                                            egui::Color32::from_rgb(183, 146, 0)
+                                                            ACCENT_COLOR
                                                         } else {
-                                                            foreground_color(
-                                                                self.settings.dark_mode,
-                                                            )
+                                                            theme.foreground
                                                         }),
                                                 )
                                                 .truncate(),
@@ -1834,7 +1845,7 @@ impl eframe::App for TrackerApp {
                             ui.painter().add(egui::Shape::convex_polygon(
                                 triangle_points,
                                 if is_open || title_is_pointed {
-                                    egui::Color32::from_rgb(183, 146, 0)
+                                    ACCENT_COLOR
                                 } else {
                                     ui.style().visuals.text_color()
                                 },
@@ -1864,15 +1875,15 @@ impl eframe::App for TrackerApp {
                                 ui.label(egui::RichText::new(if has_sub_missions { "HEURES DES MISSIONS" } else { "HEURES TRAVAILLÉES" }).size(9.0).strong().color(egui::Color32::from_gray(145)));
                                 let hours_label = worked_hours_label(hours);
                                 egui::Frame::none()
-                                    .fill(if self.settings.dark_mode { egui::Color32::from_rgb(58, 53, 42) } else { egui::Color32::from_rgb(244, 232, 208) })
+                                    .fill(theme.worked_hours_fill)
                                     .rounding(egui::Rounding::same(16.0))
                                     .inner_margin(egui::Margin::symmetric(12.0, 7.0))
                                     .show(ui, |ui| {
-                                        ui.label(egui::RichText::new(hours_label).size(14.0).strong().color(if self.settings.dark_mode { egui::Color32::from_rgb(247, 215, 136) } else { egui::Color32::from_rgb(103, 79, 10) }));
+                                        ui.label(egui::RichText::new(hours_label).size(14.0).strong().color(theme.worked_hours_foreground));
                                     });
                             });
                             columns[2].vertical_centered(|ui| {
-                                draw_project_hourly_rate(ui, hourly_rate, self.settings.dark_mode);
+                                draw_project_hourly_rate(ui, hourly_rate, theme);
                             });
                             columns[3].with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let delete = icon_action_button(ui, "Supprimer le projet", 34.0);
@@ -1884,7 +1895,7 @@ impl eframe::App for TrackerApp {
                                 draw_edit_icon(
                                     ui.painter(),
                                     edit.rect,
-                                    foreground_color(self.settings.dark_mode),
+                                    theme.foreground,
                                     ui.visuals().widgets.inactive.bg_fill,
                                 );
                                 if edit.clicked() {
@@ -1901,7 +1912,7 @@ impl eframe::App for TrackerApp {
                                     "Ajouter des commentaires"
                                 };
                                 let notes_fill = if has_comments {
-                                    egui::Color32::from_rgb(183, 146, 0)
+                                    ACCENT_COLOR
                                 } else {
                                     ui.visuals().widgets.inactive.bg_fill
                                 };
@@ -1918,7 +1929,7 @@ impl eframe::App for TrackerApp {
                                     if has_comments {
                                         egui::Color32::WHITE
                                     } else {
-                                        foreground_color(self.settings.dark_mode)
+                                        theme.foreground
                                     },
                                 );
                                 if notes.clicked() {
@@ -1932,7 +1943,7 @@ impl eframe::App for TrackerApp {
                                     let plus = ui
                                         .add(
                                             egui::Button::new("")
-                                                .fill(egui::Color32::from_rgb(183, 146, 0))
+                                                .fill(ACCENT_COLOR)
                                                 .min_size(egui::vec2(34.0, 34.0)),
                                         )
                                         .on_hover_text("Ajouter une heure");
@@ -1951,7 +1962,7 @@ impl eframe::App for TrackerApp {
                                         ui.painter(),
                                         minus.rect,
                                         false,
-                                        foreground_color(self.settings.dark_mode),
+                                        theme.foreground,
                                     );
                                     if minus.clicked() {
                                         project_action = Some((project.id, None, -1));
@@ -1965,11 +1976,11 @@ impl eframe::App for TrackerApp {
                         let panel_height = 104.0 + project.sub_missions.len() as f32 * 46.0;
                         let mission_panel = ui.allocate_ui(egui::vec2(panel_width, panel_height), |ui| {
                             egui::Frame::group(ui.style())
-                                .fill(surface_color(self.settings.dark_mode))
+                                .fill(theme.surface_fill)
                                 .inner_margin(egui::Margin::same(8.0))
                                 .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-                                ui.label(egui::RichText::new("MISSIONS").size(10.0).strong().color(egui::Color32::from_rgb(183, 146, 0)));
+                                ui.label(egui::RichText::new("MISSIONS").size(10.0).strong().color(ACCENT_COLOR));
                                 if project.sub_missions.is_empty() {
                                     ui.label("Aucune mission. Vous pouvez en ajouter ci-dessous.");
                                 }
@@ -2010,7 +2021,7 @@ impl eframe::App for TrackerApp {
                                             // On utilise un conteneur avec un ID unique ou scope pour éviter les fuites de taille
                                             ui.scope(|ui| {
                                                 ui.set_width(115.0);
-                                                draw_hourly_rate_value(ui, mission_rate, self.settings.dark_mode);
+                                                draw_hourly_rate_value(ui, mission_rate, theme);
                                             });
 
 
@@ -2027,7 +2038,7 @@ impl eframe::App for TrackerApp {
                                                     ui.painter(),
                                                     minus.rect,
                                                     false,
-                                                    foreground_color(self.settings.dark_mode),
+                                                    theme.foreground,
                                                 );
                                                 if minus.clicked() {
                                                     project_action = Some((project.id, Some(mission.stage.clone()), -1));
@@ -2035,7 +2046,7 @@ impl eframe::App for TrackerApp {
                                                 let plus = ui
                                                     .add(
                                                         egui::Button::new("")
-                                                            .fill(egui::Color32::from_rgb(183, 146, 0))
+                                                            .fill(ACCENT_COLOR)
                                                             .min_size(egui::vec2(30.0, 30.0)),
                                                     )
                                                     .on_hover_text("Ajouter une heure");
@@ -2138,7 +2149,7 @@ impl eframe::App for TrackerApp {
             match self.save_settings(&updated_settings) {
                 Ok(()) => {
                     self.settings = updated_settings;
-                    apply_visuals(ctx, self.settings.dark_mode);
+                    apply_visuals(ctx, ThemePalette::for_mode(self.settings.dark_mode));
                 }
                 Err(error) => {
                     self.show_message(format!("Impossible d’enregistrer le thème : {error}"), true)
@@ -2374,7 +2385,6 @@ impl TrackerApp {
                         ui,
                         "Préférences",
                         "Personnalisez le partage et le comportement de l’application.",
-                        self.settings.dark_mode,
                     );
                     popup_section(ui, "FICHIER DE DONNÉES PARTAGÉ");
                     ui.label("Chemin vers le fichier des projets.");
@@ -2402,7 +2412,7 @@ impl TrackerApp {
                         ui.label(
                             egui::RichText::new(format!("{} secondes", self.options_refresh))
                                 .strong()
-                                .color(egui::Color32::from_rgb(183, 146, 0)),
+                                .color(ACCENT_COLOR),
                         );
                         ui.label("— réglable de 1 à 60 secondes");
                     });
@@ -2600,16 +2610,10 @@ fn download_and_install_update(_url: &str) -> Result<(), String> {
 
 // Construit une carte récapitulative avec le style commun du tableau de bord.
 fn summary_card(ui: &mut egui::Ui, label: &str, value: &str, detail: &str, rate_is_low: bool) {
+    let palette = ThemePalette::for_mode(ui.visuals().dark_mode);
     egui::Frame::group(ui.style())
-        .fill(surface_color(ui.visuals().dark_mode))
-        .stroke(egui::Stroke::new(
-            1.0_f32,
-            if ui.visuals().dark_mode {
-                egui::Color32::from_rgb(67, 65, 60)
-            } else {
-                egui::Color32::from_rgb(230, 217, 203)
-            },
-        ))
+        .fill(palette.surface_fill)
+        .stroke(egui::Stroke::new(1.0_f32, palette.summary_stroke))
         .inner_margin(egui::Margin::same(12.0))
         .show(ui, |ui| {
             ui.set_min_height(70.0);
@@ -2626,7 +2630,7 @@ fn summary_card(ui: &mut egui::Ui, label: &str, value: &str, detail: &str, rate_
                     .color(if rate_is_low {
                         egui::Color32::from_rgb(240, 80, 80)
                     } else {
-                        foreground_color(ui.visuals().dark_mode)
+                        palette.foreground
                     }),
             );
             if rate_is_low {
@@ -2648,6 +2652,17 @@ fn summary_card(ui: &mut egui::Ui, label: &str, value: &str, detail: &str, rate_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_palettes_keep_rate_states_distinct_in_both_modes() {
+        for dark_mode in [false, true] {
+            let palette = ThemePalette::for_mode(dark_mode);
+            assert_ne!(palette.surface_fill, palette.panel_fill);
+            assert_eq!(palette.rate_colors(true, true), palette.low_rate);
+            assert_eq!(palette.rate_colors(false, true), palette.valid_rate);
+            assert_eq!(palette.rate_colors(false, false), palette.missing_rate);
+        }
+    }
 
     #[test]
     // Vérifie que l’intervalle d’actualisation reste dans les limites autorisées.
@@ -2855,7 +2870,10 @@ fn main() -> eframe::Result<()> {
             );
             let app = TrackerApp::new(app_icon);
 
-            apply_visuals(&creation_context.egui_ctx, app.settings.dark_mode);
+            apply_visuals(
+                &creation_context.egui_ctx,
+                ThemePalette::for_mode(app.settings.dark_mode),
+            );
             Ok(Box::new(app))
         }),
     )
