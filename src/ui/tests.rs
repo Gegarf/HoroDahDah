@@ -255,16 +255,17 @@ fn missing_file_and_backup_are_recreated_at_startup_but_not_by_add() {
 }
 
 #[test]
-fn invalid_options_are_repaired_with_a_backup() {
+fn invalid_options_are_repaired_with_defaults() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("options.json"), br#"{"dark_mode":"invalid"}"#).unwrap();
     let app = test_app(&egui::Context::default(), dir.path());
     assert_eq!(app.data_path, dir.path().join("projets.json"));
+    assert!(!app.settings.dark_mode);
     let backups = fs::read_dir(dir.path())
         .unwrap()
         .filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|e| e == "bak"))
         .count();
-    assert!(backups >= 1);
+    assert_eq!(backups, 0);
 }
 
 #[test]

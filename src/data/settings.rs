@@ -64,7 +64,6 @@ pub(crate) fn read_settings(
     }
 }
 
-// Préserve les octets d'origine avant de remplacer des préférences invalides.
 pub(crate) fn write_settings_file(path: &Path, settings: &Settings) -> Result<(), String> {
     // Les anciennes versions exigent ce champ dans options.json.
     #[derive(Serialize)]
@@ -86,30 +85,6 @@ pub(crate) fn write_settings_file(path: &Path, settings: &Settings) -> Result<()
     next.as_file()
         .sync_all()
         .map_err(|error| error.to_string())?;
-    match fs::read(path) {
-        Ok(previous) if decode_settings(&previous).is_err() => {
-            let backup = || -> io::Result<()> {
-                let mut file = tempfile::Builder::new()
-                    .prefix("options.json.")
-                    .suffix(".bak")
-                    .tempfile_in(parent)?;
-                file.write_all(&previous)?;
-                file.as_file().sync_all()?;
-                file.keep().map_err(|error| error.error)?;
-                Ok(())
-            };
-            backup().map_err(|error| {
-                format!("Impossible de sauvegarder les anciennes options : {error}")
-            })?;
-        }
-        Ok(_) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(format!(
-                "Impossible de lire les options à sauvegarder : {error}"
-            ));
-        }
-    }
     next.persist(path).map_err(|error| error.to_string())?;
     Ok(())
 }
@@ -151,29 +126,4 @@ mod tests {
         assert!(serialized.get("data_path").is_none());
     }
 
-    #[test]
-    fn invalid_options_are_preserved_byte_for_byte_before_overwriting() {
-        let (dir, path) = setup(b"");
-        let broken_cases: [&[u8]; 2] = [b"{\xff", br#"{"dark_mode":"invalid","refresh_seconds":5}"#];
-        for broken in broken_cases {
-            fs::write(&path, broken).unwrap();
-            assert!(read_settings(&path, &path).is_err());
-            write_settings_file(&path, &Settings {
-                dark_mode: true,
-                maximized: true,
-                ..Settings::default()
-            })
-            .unwrap();
-            let restored = read_settings(&path, &path).unwrap().unwrap();
-            assert!(restored.dark_mode && restored.maximized);
-        }
-        let backups: Vec<_> = fs::read_dir(dir.path()).unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|e| e == "bak"))
-            .map(|p| fs::read(p).unwrap())
-            .collect();
-        assert_eq!(backups.len(), 2);
-        assert!(backups.contains(&broken_cases[0].to_vec()));
-        assert!(backups.contains(&broken_cases[1].to_vec()));
-    }
 }

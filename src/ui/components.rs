@@ -22,6 +22,43 @@ fn stroke(color: egui::Color32, width: f32) -> egui::Stroke {
     egui::Stroke::new(width, color)
 }
 
+#[inline]
+fn line(
+    painter: &egui::Painter,
+    c: egui::Pos2,
+    from: (f32, f32),
+    to: (f32, f32),
+    color: egui::Color32,
+    width: f32,
+) {
+    painter.line_segment([pt(c, from.0, from.1), pt(c, to.0, to.1)], stroke(color, width));
+}
+
+#[inline]
+fn polyline(
+    painter: &egui::Painter,
+    c: egui::Pos2,
+    points: &[(f32, f32)],
+    color: egui::Color32,
+    width: f32,
+) {
+    let points: Vec<_> = points.iter().map(|&(x, y)| pt(c, x, y)).collect();
+    painter.add(egui::Shape::line(points, stroke(color, width)));
+}
+
+#[inline]
+fn closed_polygon(
+    painter: &egui::Painter,
+    c: egui::Pos2,
+    points: &[(f32, f32)],
+    color: egui::Color32,
+    width: f32,
+) {
+    let mut points: Vec<_> = points.iter().map(|&(x, y)| pt(c, x, y)).collect();
+    points.push(points[0]);
+    painter.add(egui::Shape::line(points, stroke(color, width)));
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ThemePalette {
     pub(super) dark_mode: bool,
@@ -242,7 +279,7 @@ pub(super) fn draw_about_icon(painter: &egui::Painter, rect: egui::Rect, color: 
     let c = rect.center();
     painter.circle_stroke(c, 9.0, stroke(color, 1.8));
     painter.circle_filled(pt(c, 0.0, -4.0), 1.2, color);
-    painter.line_segment([pt(c, 0.0, -1.0), pt(c, 0.0, 5.0)], stroke(color, 2.0));
+    line(painter, c, (0.0, -1.0), (0.0, 5.0), color, 2.0);
 }
 
 // Dessine l’icône de roue dentée du bouton des paramètres.
@@ -296,9 +333,9 @@ pub(super) fn draw_plus_minus_icon(
     color: egui::Color32,
 ) {
     let c = rect.center();
-    painter.line_segment([pt(c, -5.0, 0.0), pt(c, 5.0, 0.0)], stroke(color, 2.2));
+    line(painter, c, (-5.0, 0.0), (5.0, 0.0), color, 2.2);
     if plus {
-        painter.line_segment([pt(c, 0.0, -5.0), pt(c, 0.0, 5.0)], stroke(color, 2.2));
+        line(painter, c, (0.0, -5.0), (0.0, 5.0), color, 2.2);
     }
 }
 
@@ -330,18 +367,15 @@ pub(super) fn draw_edit_icon(
     button_fill: egui::Color32,
 ) {
     let c = rect.center();
-    let body = [pt(c, -5.0, 3.0), pt(c, 3.0, -6.0), pt(c, 6.0, -3.0), pt(c, -2.0, 6.0)];
-    let mut outline = body.to_vec();
-    outline.push(body[0]);
-    painter.add(egui::Shape::line(outline, stroke(color, 1.8)));
-    painter.add(egui::Shape::line(vec![body[0], pt(c, -7.0, 8.0), body[3]], stroke(color, 1.8)));
-    painter.line_segment([pt(c, -1.5, -1.5), pt(c, 1.5, 1.5)], stroke(button_fill, 1.2));
+    let body = [(-5.0, 3.0), (3.0, -6.0), (6.0, -3.0), (-2.0, 6.0)];
+    closed_polygon(painter, c, &body, color, 1.8);
+    polyline(painter, c, &[body[0], (-7.0, 8.0), body[3]], color, 1.8);
+    line(painter, c, (-1.5, -1.5), (1.5, 1.5), button_fill, 1.2);
 }
 
 // Dessine la corbeille du bouton de suppression.
 pub(super) fn draw_trash_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
     let c = rect.center();
-    let s = stroke(color, 1.8);
     for (x1, y1, x2, y2) in [
         (-6.0, -4.5, 6.0, -4.5),
         (-2.0, -6.5, 2.0, -6.5),
@@ -349,10 +383,10 @@ pub(super) fn draw_trash_icon(painter: &egui::Painter, rect: egui::Rect, color: 
         (4.5, -2.5, 3.5, 6.5),
         (-3.5, 6.5, 3.5, 6.5),
     ] {
-        painter.line_segment([pt(c, x1, y1), pt(c, x2, y2)], s);
+        line(painter, c, (x1, y1), (x2, y2), color, 1.8);
     }
     for x in [-1.5, 1.5] {
-        painter.line_segment([pt(c, x, -1.0), pt(c, x, 4.0)], stroke(color, 1.2));
+        line(painter, c, (x, -1.0), (x, 4.0), color, 1.2);
     }
 }
 
@@ -364,12 +398,9 @@ pub(super) fn draw_comment_icon(painter: &egui::Painter, rect: egui::Rect, color
         egui::Rounding::same(3.0),
         stroke(color, 1.8),
     );
-    painter.add(egui::Shape::line(
-        vec![pt(c, -4.0, 6.0), pt(c, -6.0, 9.0), pt(c, 0.0, 6.0)],
-        stroke(color, 1.8),
-    ));
-    painter.line_segment([pt(c, -4.0, -1.0), pt(c, 4.0, -1.0)], stroke(color, 1.2));
-    painter.line_segment([pt(c, -4.0, 2.0), pt(c, 2.0, 2.0)], stroke(color, 1.2));
+    polyline(painter, c, &[(-4.0, 6.0), (-6.0, 9.0), (0.0, 6.0)], color, 1.8);
+    line(painter, c, (-4.0, -1.0), (4.0, -1.0), color, 1.2);
+    line(painter, c, (-4.0, 2.0), (2.0, 2.0), color, 1.2);
 }
 
 // Génère l’icône de l’application : une horloge dorée 64 x 64.
