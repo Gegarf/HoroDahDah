@@ -9,7 +9,7 @@
 ![Plateforme Windows 64 bits][badge-windows]
 ![Langage Rust][badge-rust]
 
-[Installation](#installation) · [Utilisation et maintenance](#utilisation-et-maintenance) · [Développement](#développement)
+[Installation](#installation) · [Utilisation et maintenance](#utilisation-et-maintenance)
 
 </div>
 
@@ -30,25 +30,6 @@ Téléchargez [HoroDahDah.exe](https://github.com/Gegarf/HoroDahDah/releases/lat
 - **Fichier de données** · L’actualisation automatique se fait toutes les secondes. Au lancement, si `projets.json` et `projets.json.bak` sont tous les deux absents, un fichier `projets.json` vide est recréé automatiquement. Si `projets.json` disparaît en cours d’utilisation, restaurez-le à côté de l’exécutable avant de reprendre la saisie. Si le fichier est absent ou si son JSON est corrompu, le bouton **Restaurer projets.json.bak** permet de le recréer après confirmation.
 - **Options locales** · Le thème, le tri, la fréquence d’actualisation et l’état maximisé sont enregistrés dans `%APPDATA%\SuiviStudio\options.json`. Une version illisible remplacée est conservée à côté, dans un fichier `options.json.*.bak`.
 - **Mises à jour** · Pour un exécutable partagé en réseau, privilégiez le remplacement manuel. Pour une copie locale, **À propos** permet d’installer une version disponible après vérification de son empreinte SHA‑256.
-
-## Développement
-
-Sur Windows, avec Rust et les outils de compilation Visual Studio installés, lancez ces commandes depuis le dépôt.
-
-```powershell
-cargo test --locked
-cargo clippy --locked --all-targets -- -D warnings
-cargo build --locked --release
-```
-
-Pour publier une version, créez et poussez le tag correspondant à la version de `Cargo.toml`. La CI vérifie les tests et Clippy, upload l’exécutable dans une release draft, puis la publie uniquement si tout réussit.
-
-```powershell
-git tag v2.4.0
-git push origin v2.4.0
-```
-
-[Versions publiées](https://github.com/Gegarf/HoroDahDah/releases)
 
 [badge-version]: https://img.shields.io/github/v/release/Gegarf/HoroDahDah?style=flat&color=e4cfb7&label=version&labelColor=f4ebe1
 [badge-ci]: https://img.shields.io/github/actions/workflow/status/Gegarf/HoroDahDah/rust.yaml?branch=main&style=flat&label=CI&labelColor=f4ebe1

@@ -9,34 +9,89 @@ pub(super) struct EditProject {
     pub(super) valuation: String,
     pub(super) original_name: String,
     pub(super) original_valuation: f64,
+    calculated_valuation: Option<f64>,
     pub(super) save_error: Option<String>,
 }
 
 impl EditProject {
     pub(super) fn new(project: &Project) -> Self {
+        let calculated_valuation = Self::missions_valuation(project);
+        let valuation = calculated_valuation.unwrap_or(project.valuation);
         Self {
             id: project.id,
             name: project.name.clone(),
-            valuation: project.valuation.to_string().replace('.', ","),
+            valuation: Self::format_valuation(valuation),
             original_name: project.name.clone(),
             original_valuation: project.valuation,
+            calculated_valuation,
             save_error: None,
         }
     }
 
-    pub(super) fn validated_values(&self) -> Option<(&str, f64)> {
+    fn format_valuation(value: f64) -> String {
+        value.to_string().replace('.', ",")
+    }
+
+    fn missions_valuation(project: &Project) -> Option<f64> {
+        if project.sub_missions.is_empty() {
+            None
+        } else {
+            Some(
+                project
+                    .sub_missions
+                    .iter()
+                    .map(|mission| mission.valuation)
+                    .sum(),
+            )
+        }
+    }
+
+    pub(super) fn valuation_is_editable(&self) -> bool {
+        self.calculated_valuation.is_none()
+    }
+
+    // Resynchronise la valeur affichée avec les données actuelles du projet.
+    pub(super) fn sync_with_project(&mut self, project: &Project) {
+        if let Some(valuation) = Self::missions_valuation(project) {
+            self.calculated_valuation = Some(valuation);
+            self.valuation = Self::format_valuation(valuation);
+            self.original_valuation = project.valuation;
+            return;
+        }
+
+        let was_calculated = self.calculated_valuation.take().is_some();
+        if was_calculated || !self.valuation_is_modified() {
+            self.original_valuation = project.valuation;
+            self.valuation = Self::format_valuation(project.valuation);
+        }
+    }
+
+    fn valuation_is_modified(&self) -> bool {
+        match parse_euros(&self.valuation) {
+            Some(valuation) => valuation != self.original_valuation,
+            None => self.valuation != Self::format_valuation(self.original_valuation),
+        }
+    }
+
+    pub(super) fn validated_values(&self) -> Option<(&str, Option<f64>)> {
         let name = self.name.trim();
+        if self.calculated_valuation.is_some() {
+            return (!name.is_empty()).then_some((name, None));
+        }
         parse_euros(&self.valuation)
             .filter(|_| !name.is_empty())
-            .map(|value| (name, value))
+            .map(|value| (name, Some(value)))
     }
 
     pub(super) fn save(&mut self, app: &mut TrackerApp) {
+        if let Some(project) = app.projects.iter().find(|project| project.id == self.id) {
+            self.sync_with_project(project);
+        }
         let Some((name, valuation)) = self.validated_values() else {
             return;
         };
         let name_changed = self.name != self.original_name;
-        let valuation_changed = valuation != self.original_valuation;
+        let valuation_changed = valuation.is_some_and(|value| value != self.original_valuation);
         if !name_changed && !valuation_changed {
             self.save_error = None;
             return;
@@ -50,7 +105,11 @@ impl EditProject {
                     "Le nom du projet",
                 )?;
             }
-            if valuation_changed {
+            // Si des missions existent, leur somme reste calculée et ne s’enregistre pas.
+            if valuation_changed
+                && project.sub_missions.is_empty()
+                && let Some(valuation) = valuation
+            {
                 merge_field(
                     &mut project.valuation,
                     &self.original_valuation,
@@ -67,11 +126,14 @@ impl EditProject {
             if project.name != self.name.trim() {
                 self.name.clone_from(&project.name);
             }
-            if project.valuation != valuation {
-                self.valuation = project.valuation.to_string().replace('.', ",");
+            if let Some(valuation) = valuation
+                && project.valuation != valuation
+            {
+                self.valuation = Self::format_valuation(project.valuation);
             }
             self.original_name.clone_from(&project.name);
             self.original_valuation = project.valuation;
+            self.sync_with_project(project);
         }
     }
 }

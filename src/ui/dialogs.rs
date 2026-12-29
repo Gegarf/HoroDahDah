@@ -164,6 +164,14 @@ impl TrackerApp {
         let Some(mut project) = self.editing_project.take() else {
             return;
         };
+        let current_project = self
+            .projects
+            .iter()
+            .find(|current| current.id == project.id)
+            .cloned();
+        if let Some(current_project) = &current_project {
+            project.sync_with_project(current_project);
+        }
         let mut save_requested = false;
         let mut open = true;
         egui::Window::new("Modifier un projet")
@@ -188,13 +196,23 @@ impl TrackerApp {
                         );
                         ui.add_space(10.0);
                         ui.label(egui::RichText::new("Valeur du projet (€)").strong());
-                        let valuation_response = ui.add(
+                        let valuation_editable = project.valuation_is_editable();
+                        let valuation_response = ui.add_enabled(
+                            valuation_editable,
                             egui::TextEdit::singleline(&mut project.valuation)
                                 .desired_width(140.0),
                         );
+                        if !valuation_editable {
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new("Calculée à partir des missions")
+                                    .size(11.0)
+                                    .color(MUTED_COLOR),
+                            );
+                        }
                         if project.validated_values().is_some() {
-                            save_requested =
-                                name_response.lost_focus() || valuation_response.lost_focus();
+                            save_requested = name_response.lost_focus()
+                                || (valuation_editable && valuation_response.lost_focus());
                         } else {
                             ui.add_space(8.0);
                             ui.label(
