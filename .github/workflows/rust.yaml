@@ -1,28 +1,63 @@
-name: Build Windows sur Release
+name: CI et publication Windows
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   release:
     types: [published]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-windows:
+  verifier:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
+      - name: Vérifier la version publiée
+        if: github.event_name == 'release'
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = ($metadata.packages | Where-Object name -eq 'HoroDahDah').version
+          if (!$version -or ($env:RELEASE_TAG -cne "v$version" -and $env:RELEASE_TAG -cne $version)) {
+            throw "Le tag '$env:RELEASE_TAG' ne correspond pas à la version '$version' de Cargo.toml."
+          }
+
+      - name: Tester
+        run: cargo test --locked
+      - name: Analyser avec Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  publier:
+    if: github.event_name == 'release'
+    needs: verifier
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
 
       - name: Compiler le binaire Windows
-        run: cargo build --release --target x86_64-pc-windows-msvc
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
 
-      - name: Publier le .exe sur la Release
+      - name: Publier le binaire dans la release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ github.event.release.tag_name }}
           files: target/x86_64-pc-windows-msvc/release/HoroDahDah.exe
+          fail_on_unmatched_files: true
           generate_release_notes: true
           overwrite_files: true

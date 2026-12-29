@@ -1,37 +1,54 @@
-## HoroDahDah — Suivi partagé
+<div align="center">
 
-Application de bureau Windows en Rust conçue pour les cabinets d’architectes d’intérieur. Elle permet de suivre le temps passé et d’évaluer la rentabilité des projets de l’année en cours à partir d’un fichier JSON partagé. Chaque poste exécute l’application localement.
+# HoroDahDah
 
-## Démarrage et configuration
+**Suivi du temps et de la rentabilité pour les cabinets d’architecture d’intérieur**
 
-    Fenêtre Options : ne s’ouvre pas au démarrage. Cliquez sur Options pour renseigner le chemin SMB commun vers le fichier partagé (ex. \\NAS\Projets\projets.json), régler l’intervalle d’actualisation (5 secondes par défaut), puis cliquer sur Enregistrer.
+[![Dernière version publiée][badge-version]](https://github.com/Gegarf/HoroDahDah/releases/latest)
+[![État de l’intégration continue sur main][badge-ci]](https://github.com/Gegarf/HoroDahDah/actions/workflows/rust.yaml?query=branch%3Amain)
+![Plateforme Windows 64 bits][badge-windows]
+![Langage Rust][badge-rust]
 
-    Migration : si les options pointent encore vers un fichier projets.xml, l’application le convertit au démarrage vers un fichier projets.json voisin et actualise le chemin enregistré. Le XML source est conservé. Un ancien chemin XML saisi dans Options est également converti ; les nouvelles données sont ensuite enregistrées en JSON.
+[Installation](#installation) · [Utilisation et maintenance](#utilisation-et-maintenance) · [Développement](#développement)
 
-    Sauvegarde des options : les préférences sont enregistrées dans le profil Windows de l’utilisateur, quel que soit le dossier de lancement. Un éventuel ancien options.json présent dans le dossier de lancement est repris automatiquement.
+</div>
 
-## Gestion des projets et des missions
+---
 
-    Ajouter un projet : saisissez le nom et la valeur du projet, puis cliquez sur + Ajouter ou appuyez sur Entrée depuis l’un des champs.
+- 🗂️ **Partager** les projets entre plusieurs postes grâce à un fichier JSON sur le NAS.
+- ⏱️ **Suivre** les heures par projet ou par mission, de l’esquisse au chantier.
+- 📊 **Évaluer** la rentabilité avec le taux horaire de chaque projet et la moyenne du portefeuille.
 
-    Affichage et tri : les projets de l’année en cours sont triés par ordre alphabétique (Ascendant A → Z ou Descendant Z → A), un choix mémorisé sur chaque poste. Les noms longs tiennent sur une seule ligne, le taux horaire s’affiche à droite des heures travaillées, les valeurs d’heures et de taux sont centrées sous leurs en-têtes, et l’alerte de taux apparaît à côté du montant afin de conserver des cartes de hauteur uniforme.
+## Installation
 
-    Missions : cliquez sur le nom d’un projet pour déplier ou replier ses étapes (Esquisse, Avant-Projet, Projet, Chantier). N’ajoutez que les missions utiles :
+Téléchargez [HoroDahDah.exe](https://github.com/Gegarf/HoroDahDah/releases/latest/download/HoroDahDah.exe) et lancez-le depuis un dossier où votre compte Windows peut écrire.
 
-        Dès qu’un projet comporte des missions, ses boutons d’heures globaux sont remplacés par les compteurs de chaque mission (+ 1 h / − 1 h sur une même ligne dans un panneau compact). Les projets sans mission gardent leur compteur classique.
+Dans **Options**, renseignez le même chemin SMB sur tous les postes, par exemple `\\NAS\Projets\projets.json`. Le fichier existant est ouvert lorsque vous quittez le champ. Pour initialiser un nouveau partage, utilisez **Créer un nouveau fichier à ce chemin**.
 
-        Les heures et montants affichés sur la carte du projet agrègent ceux de ses missions.
+## Utilisation et maintenance
 
-        Chaque mission affiche son montant en euros sans libellé superflu, ses heures et son taux horaire sans intitulé répété.
+- **Projets** · Saisissez un nom et une valeur, puis cliquez sur **Ajouter**. Cliquez sur un projet pour afficher ses missions. Les boutons d’heures agissent à l’échelle du projet ou de ses missions, selon sa configuration.
+- **Taux horaire** · Le taux tient compte des montants des projets ou missions qui ont des heures saisies. La valeur totale affichée comprend aussi les montants sans heures.
+- **Partage** · L’actualisation automatique se fait toutes les secondes. Si un fichier partagé disparaît, vérifiez l’accès au NAS ou restaurez le fichier avant de reprendre la saisie.
+- **Migration XML** · L’ouverture d’un ancien fichier XML crée un JSON voisin et conserve le XML source. Si le JSON existe déjà, l’application l’ouvre directement.
+- **Options locales** · Le thème, le tri, la fréquence d’actualisation et l’état maximisé sont enregistrés dans `%APPDATA%\SuiviStudio\options.json`. Une version illisible remplacée est conservée à côté, dans un fichier `options.json.*.bak`.
+- **Mises à jour** · Ouvrez **À propos** pour installer une version disponible. L’application compare l’empreinte SHA‑256 de l’exécutable téléchargé à celle publiée par GitHub avant l’installation.
 
-    Modifier et supprimer :
+## Développement
 
-        Modifier (à gauche de Supprimer) permet de mettre à jour le nom et la valeur d’un projet.
+Sur Windows, avec Rust et les outils de compilation Visual Studio installés, lancez ces commandes depuis le dépôt.
 
-        Supprimer (légèrement teinté en rouge) demande confirmation avant de supprimer un projet ; retirer une mission requiert également une confirmation.
+```powershell
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked --release
+```
 
-## Apparence
+La CI publie l’exécutable Windows lorsque le tag de la release correspond à la version de `Cargo.toml`, par exemple `v2.3.2`, et que les vérifications passent.
 
-    Thème : basculez entre Mode sombre et Mode clair via le bouton en haut de la fenêtre. Le choix est mémorisé localement, accompagné d’une icône d’horloge assortie au thème et de coins arrondis sur les fenêtres, cartes et boutons.
+[Versions publiées](https://github.com/Gegarf/HoroDahDah/releases)
 
-    Police : utilise Calibri si installée sur Windows, sinon la police intégrée de secours.
+[badge-version]: https://img.shields.io/github/v/release/Gegarf/HoroDahDah?style=flat&color=e4cfb7&label=version&labelColor=f4ebe1
+[badge-ci]: https://img.shields.io/github/actions/workflow/status/Gegarf/HoroDahDah/rust.yaml?branch=main&style=flat&label=CI&labelColor=f4ebe1
+[badge-windows]: https://img.shields.io/badge/Windows-x64-e4cfb7?style=flat&labelColor=f4ebe1
+[badge-rust]: https://img.shields.io/badge/Langage-Rust-e4cfb7?style=flat&logo=rust&labelColor=f4ebe1
