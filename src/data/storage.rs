@@ -280,62 +280,59 @@ pub(crate) fn update_projects(
 mod tests {
     use super::*;
 
+    fn setup(json: &[u8]) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("projets.json");
+        fs::write(&path, json).unwrap();
+        (dir, path)
+    }
+
+    fn setup_with_projects(projects: &[Project]) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("projets.json");
+        create_projects(&path, projects).unwrap();
+        (dir, path)
+    }
+
+    fn default_project() -> Project {
+        Project {
+            id: 1,
+            ..Project::default()
+        }
+    }
+
     #[test]
     fn legacy_ids_are_repaired_without_reassigning_unique_ids() {
-        let dir = tempfile::tempdir().unwrap();
-        let json = dir.path().join("import.json");
-        fs::write(
-            &json,
+        let (_dir, json) = setup(
             br#"[
-            {"name":"Sans identifiant","valuation":0,"hours":0},
-            {"id":1,"name":"Identifiant conserve","valuation":0,"hours":0},
-            {"id":1,"name":"Doublon","valuation":0,"hours":0},
-            {"id":4,"name":"Autre projet","valuation":0,"hours":0}
-        ]"#,
-        )
-        .unwrap();
-        let projects = read_projects(&json).unwrap();
-        assert_eq!(
-            projects
-                .iter()
-                .map(|project| project.id)
-                .collect::<Vec<_>>(),
-            [2, 1, 3, 4]
+                {"name":"Sans identifiant","valuation":0,"hours":0},
+                {"id":1,"name":"Identifiant conserve","valuation":0,"hours":0},
+                {"id":1,"name":"Doublon","valuation":0,"hours":0},
+                {"id":4,"name":"Autre projet","valuation":0,"hours":0}
+            ]"#,
         );
+        let ids: Vec<_> = read_projects(&json).unwrap().iter().map(|p| p.id).collect();
+        assert_eq!(ids, [2, 1, 3, 4]);
         update_projects(&json, |projects| {
-            projects
-                .iter_mut()
-                .find(|project| project.id == 3)
-                .unwrap()
-                .hours = 2;
+            projects.iter_mut().find(|p| p.id == 3).unwrap().hours = 2;
             Ok(())
         })
         .unwrap();
         let saved = read_projects(&json).unwrap();
-        assert_eq!(saved[1].hours, 0);
-        assert_eq!(saved[2].hours, 2);
+        assert_eq!((saved[1].hours, saved[2].hours), (0, 2));
     }
 
     #[test]
     fn mission_ids_are_repaired_without_reassigning_unique_ids() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("import.json");
-        fs::write(
-            &path,
+        let (_dir, path) = setup(
             br#"[{"name":"Projet","valuation":0,"hours":0,"sub_missions":[
                 {"id":1,"stage":"Esquisse","valuation":10,"hours":1},
                 {"id":1,"stage":"Esquisse","valuation":20,"hours":2},
                 {"stage":"Projet","valuation":30,"hours":3}
             ]}]"#,
-        )
-        .unwrap();
-
+        );
         let projects = read_projects(&path).unwrap();
-        let ids = projects[0]
-            .sub_missions
-            .iter()
-            .map(|mission| mission.id)
-            .collect::<Vec<_>>();
+        let ids: Vec<_> = projects[0].sub_missions.iter().map(|m| m.id).collect();
         assert_eq!(ids, [1, 2, 3]);
         assert_eq!(
             projects[0].sub_missions[0].stage,
@@ -344,7 +341,6 @@ mod tests {
     }
 
     #[test]
-    // Vérifie que les données projets et missions sont conservées en JSON.
     fn projects_round_trip_through_json_without_sub_mission_description() {
         let projects = vec![Project {
             id: 1,
@@ -358,61 +354,34 @@ mod tests {
             }],
             ..Project::default()
         }];
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "horodahdah-projects-{}-{}.json",
-            std::process::id(),
-            unique
-        ));
-
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("projets.json");
         create_projects(&path, &projects).unwrap();
         let contents = fs::read_to_string(&path).unwrap();
-        let decoded = read_projects(&path).unwrap();
-        fs::remove_file(path).unwrap();
-
-        assert_eq!(decoded, projects);
+        assert_eq!(read_projects(&path).unwrap(), projects);
         assert!(!contents.contains("description"));
     }
 
     #[test]
     fn project_creation_does_not_replace_an_existing_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("projets.json");
-        let existing = [Project {
-            id: 1,
-            ..Project::default()
-        }];
-        create_projects(&path, &existing).unwrap();
+        let (_dir, path) = setup_with_projects(&[default_project()]);
         assert_eq!(
             create_projects(&path, &[]).unwrap_err().kind(),
             io::ErrorKind::AlreadyExists
         );
-        assert_eq!(read_projects(&path).unwrap(), existing);
+        assert_eq!(read_projects(&path).unwrap(), [default_project()]);
     }
 
     #[test]
     fn a_concurrent_writer_cannot_read_or_rewrite_the_snapshot_during_an_update() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("projets.json");
-        create_projects(
-            &path,
-            &[Project {
-                id: 1,
-                ..Project::default()
-            }],
-        )
-        .unwrap();
+        let (_dir, path) = setup_with_projects(&[default_project()]);
         update_projects(&path, |projects| {
             assert_eq!(
                 read_projects(&path).unwrap_err().kind(),
                 io::ErrorKind::WouldBlock
             );
-            let error =
-                update_projects(&path, |_| panic!("le fichier est déjà verrouillé")).unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+            let err = update_projects(&path, |_| panic!("déjà verrouillé")).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
             projects[0].hours += 1;
             Ok(())
         })
@@ -427,41 +396,22 @@ mod tests {
 
     #[test]
     fn update_projects_keeps_a_backup_of_the_previous_contents() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("projets.json");
-        create_projects(
-            &path,
-            &[Project {
-                id: 1,
-                ..Project::default()
-            }],
-        )
-        .unwrap();
-        let previous = fs::read(&path).unwrap();
-
-        update_projects(&path, |projects| {
-            projects[0].hours = 1;
-            Ok(())
-        })
-        .unwrap();
-
-        assert_eq!(fs::read(path.with_extension("json.bak")).unwrap(), previous);
-        assert_eq!(read_projects(&path).unwrap()[0].hours, 1);
-
-        let previous = fs::read(&path).unwrap();
-        update_projects(&path, |projects| {
-            projects[0].hours = 2;
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(fs::read(path.with_extension("json.bak")).unwrap(), previous);
-        assert_eq!(read_projects(&path).unwrap()[0].hours, 2);
+        let (_dir, path) = setup_with_projects(&[default_project()]);
+        for hours in 1..=2 {
+            let previous = fs::read(&path).unwrap();
+            update_projects(&path, |projects| {
+                projects[0].hours = hours;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(fs::read(path.with_extension("json.bak")).unwrap(), previous);
+            assert_eq!(read_projects(&path).unwrap()[0].hours, hours);
+        }
     }
 
     #[test]
     fn restore_projects_uses_a_valid_backup_without_modifying_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("projets.json");
+        let (_dir, path) = setup(b"JSON corrompu");
         let backup_path = projects_backup_path(&path);
         let expected = Project {
             id: 7,
@@ -471,13 +421,12 @@ mod tests {
         };
         create_projects(&backup_path, std::slice::from_ref(&expected)).unwrap();
         let backup_contents = fs::read(&backup_path).unwrap();
-        fs::write(&path, b"JSON corrompu").unwrap();
 
         let error = read_projects(&path).unwrap_err();
         assert!(can_restore_projects(&path, &error));
         let restored = restore_projects(&path).unwrap();
 
-        assert_eq!(restored, vec![expected]);
+        assert_eq!(restored, [expected]);
         assert_eq!(read_projects(&path).unwrap(), restored);
         assert_eq!(fs::read(&backup_path).unwrap(), backup_contents);
 
@@ -498,7 +447,6 @@ mod tests {
         };
         create_projects(&backup_path, std::slice::from_ref(&expected)).unwrap();
         let backup_contents = fs::read(&backup_path).unwrap();
-        assert!(!path.exists());
 
         let error = read_projects(&path).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
@@ -506,36 +454,29 @@ mod tests {
         let restored = restore_projects(&path).unwrap();
 
         assert!(path.exists());
-        assert_eq!(restored, vec![expected]);
+        assert_eq!(restored, [expected]);
         assert_eq!(read_projects(&path).unwrap(), restored);
         assert_eq!(fs::read(&backup_path).unwrap(), backup_contents);
     }
 
     #[test]
-    fn restore_projects_does_not_create_a_file_for_an_invalid_backup() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("projets.json");
-        fs::write(projects_backup_path(&path), b"sauvegarde corrompue").unwrap();
-        assert!(!path.exists());
+    fn restore_projects_rejects_an_invalid_backup() {
+        for main in [None, Some(&b"principal corrompu"[..])] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("projets.json");
+            if let Some(contents) = main {
+                fs::write(&path, contents).unwrap();
+            }
+            fs::write(projects_backup_path(&path), b"sauvegarde corrompue").unwrap();
 
-        let error = read_projects(&path).unwrap_err();
-        assert!(!can_restore_projects(&path, &error));
-        assert!(restore_projects(&path).is_err());
-        assert!(!path.exists());
-    }
-
-    #[test]
-    fn restore_projects_rejects_an_invalid_backup_without_touching_main() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("projets.json");
-        let main_contents = b"principal corrompu";
-        fs::write(&path, main_contents).unwrap();
-        fs::write(projects_backup_path(&path), b"sauvegarde corrompue").unwrap();
-
-        let error = read_projects(&path).unwrap_err();
-        assert!(!can_restore_projects(&path, &error));
-        assert!(restore_projects(&path).is_err());
-        assert_eq!(fs::read(&path).unwrap(), main_contents);
+            let error = read_projects(&path).unwrap_err();
+            assert!(!can_restore_projects(&path, &error));
+            assert!(restore_projects(&path).is_err());
+            match main {
+                Some(contents) => assert_eq!(fs::read(&path).unwrap(), contents),
+                None => assert!(!path.exists()),
+            }
+        }
     }
 
     #[test]
@@ -553,11 +494,7 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(disk, previous);
-        assert!(
-            error
-                .to_string()
-                .contains("données précédentes ont été rétablies")
-        );
+        assert!(error.to_string().contains("données précédentes ont été rétablies"));
     }
 
     #[test]
@@ -577,16 +514,7 @@ mod tests {
 
     #[test]
     fn non_finite_amounts_cannot_damage_existing_json() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("projets.json");
-        create_projects(
-            &path,
-            &[Project {
-                id: 1,
-                ..Project::default()
-            }],
-        )
-        .unwrap();
+        let (_dir, path) = setup_with_projects(&[default_project()]);
         let previous = fs::read(&path).unwrap();
         let error = update_projects(&path, |projects| {
             projects[0].sub_missions.push(SubMission {

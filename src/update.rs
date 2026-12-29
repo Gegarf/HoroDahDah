@@ -108,33 +108,9 @@ fn verify_executable(mut file: impl Read, expected: &str) -> Result<(), String> 
     Ok(())
 }
 
-// PowerShell 5.1 a besoin du BOM UTF-8 pour lire les accents.
+// PowerShell 5.1 a besoin du BOM UTF-8 pour lire les accents (présent dans le fichier).
 #[cfg(any(windows, test))]
-const UPDATE_SCRIPT: &str = concat!(
-    "\u{feff}",
-    r#"param([int]$processId, [string]$downloadedPath, [string]$targetPath, [string]$sha256)
-$ErrorActionPreference = 'Stop'
-$preserveDownload = $false
-try {
-    Wait-Process -Id $processId -ErrorAction SilentlyContinue
-    if ((Get-FileHash -LiteralPath $downloadedPath -Algorithm SHA256).Hash -ne $sha256) {
-        throw 'L’empreinte SHA-256 du fichier téléchargé a changé.'
-    }
-    $preserveDownload = $true
-    Move-Item -LiteralPath $downloadedPath -Destination $targetPath -Force
-    $preserveDownload = $false
-    Start-Process -FilePath $targetPath
-} catch {
-    Add-Type -AssemblyName System.Windows.Forms
-    [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'HoroDahDah - mise à jour') | Out-Null
-} finally {
-    if (-not $preserveDownload) {
-        Remove-Item -LiteralPath $downloadedPath -Force -ErrorAction SilentlyContinue
-    }
-    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
-}
-"#
-);
+const UPDATE_SCRIPT: &str = include_str!("../assets/update.ps1");
 
 // Télécharge et vérifie l’exécutable avant de planifier son remplacement.
 #[cfg(windows)]

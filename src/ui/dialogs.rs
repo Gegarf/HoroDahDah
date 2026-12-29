@@ -101,7 +101,7 @@ impl TrackerApp {
                     ui.label(
                         egui::RichText::new("Votre suivi de projets, simplement.")
                             .size(13.0)
-                            .color(egui::Color32::from_gray(145)),
+                            .color(MUTED_COLOR),
                     );
                     ui.add_space(16.0);
                     ui.separator();
@@ -139,43 +139,7 @@ impl TrackerApp {
                     if let Some(status) = &self.update_status {
                         ui.add_space(8.0);
                         if let Some(message) = status.strip_prefix("✓ ") {
-                            let color = egui::Color32::from_rgb(90, 170, 110);
-                            let font_id = ui.style().text_styles[&egui::TextStyle::Body].clone();
-                            let text_width = ui.fonts(|fonts| {
-                                fonts
-                                    .layout_no_wrap(message.to_owned(), font_id, color)
-                                    .size()
-                                    .x
-                            });
-                            let left_padding = ((ui.available_width()
-                                - 16.0
-                                - ui.spacing().item_spacing.x
-                                - text_width)
-                                / 2.0)
-                                .max(0.0);
-                            ui.horizontal(|ui| {
-                                ui.add_space(left_padding);
-                                let (icon_rect, _) = ui.allocate_exact_size(
-                                    egui::vec2(16.0, 16.0),
-                                    egui::Sense::hover(),
-                                );
-                                let stroke = egui::Stroke::new(2.0_f32, color);
-                                ui.painter().line_segment(
-                                    [
-                                        icon_rect.left_top() + egui::vec2(2.0, 8.0),
-                                        icon_rect.left_top() + egui::vec2(6.0, 12.0),
-                                    ],
-                                    stroke,
-                                );
-                                ui.painter().line_segment(
-                                    [
-                                        icon_rect.left_top() + egui::vec2(6.0, 12.0),
-                                        icon_rect.left_top() + egui::vec2(14.0, 3.0),
-                                    ],
-                                    stroke,
-                                );
-                                ui.label(egui::RichText::new(message).color(color));
-                            });
+                            success_status_row(ui, message);
                         } else {
                             ui.label(status);
                         }
@@ -237,7 +201,7 @@ impl TrackerApp {
                                 egui::RichText::new(
                                     "Saisissez un nom et une valeur valide pour appliquer les changements.",
                                 )
-                                .color(egui::Color32::from_rgb(210, 70, 70)),
+                                .color(EDIT_ERROR_COLOR),
                             );
                         }
                         save_requested |= draw_editor_error(ui, project.save_error.as_deref());
@@ -247,7 +211,7 @@ impl TrackerApp {
                         ui.label(
                             egui::RichText::new("Les modifications valides sont enregistrées lorsque vous quittez le champ.")
                                 .size(11.0)
-                                .color(egui::Color32::from_gray(145)),
+                                .color(MUTED_COLOR),
                         );
                     });
                 });
@@ -302,7 +266,7 @@ impl TrackerApp {
                             "Les commentaires sont enregistrés lorsque vous quittez le champ.",
                         )
                         .size(11.0)
-                        .color(egui::Color32::from_gray(145)),
+                        .color(MUTED_COLOR),
                     );
                 });
             });
@@ -353,9 +317,9 @@ impl TrackerApp {
                     if let Some((message, is_error)) = &self.options_message {
                         ui.add_space(12.0);
                         ui.label(egui::RichText::new(message).color(if *is_error {
-                            egui::Color32::from_rgb(238, 154, 137)
+                            ERROR_COLOR
                         } else {
-                            egui::Color32::from_rgb(150, 203, 169)
+                            SUCCESS_COLOR
                         }));
                     }
                 });
@@ -365,4 +329,81 @@ impl TrackerApp {
         }
         self.options_open = open && self.options_open;
     }
+}
+
+// Affiche un dialogue de confirmation danger. Retourne Some(true) si confirmé,
+// Some(false) si annulé/fermé, None si toujours en attente.
+pub(super) fn danger_confirm_dialog(
+    ctx: &egui::Context,
+    window_title: &str,
+    heading: &str,
+    message: &str,
+    confirm_label: &str,
+) -> Option<bool> {
+    let mut confirm = false;
+    let mut open = true;
+    egui::Window::new(window_title)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .frame(popup_frame(ctx))
+        .show(ctx, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(heading)
+                        .size(18.0)
+                        .strong()
+                        .color(DANGER_COLOR),
+                );
+                ui.add_space(8.0);
+                ui.label(message);
+                ui.label(
+                    egui::RichText::new("Cette action est irréversible.")
+                        .size(11.0)
+                        .color(MUTED_COLOR),
+                );
+                ui.add_space(16.0);
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new(confirm_label)
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(DANGER_COLOR)
+                        .min_size(egui::vec2(210.0, 40.0)),
+                    )
+                    .clicked()
+                {
+                    confirm = true;
+                }
+            });
+        });
+    if confirm {
+        Some(true)
+    } else if !open {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+// Affiche une ligne de statut de succès centrée avec une icône check.
+fn success_status_row(ui: &mut egui::Ui, message: &str) {
+    let font_id = ui.style().text_styles[&egui::TextStyle::Body].clone();
+    let text_width = ui.fonts(|fonts| {
+        fonts.layout_no_wrap(message.to_owned(), font_id, SUCCESS_CHECK_COLOR).size().x
+    });
+    let left_padding = ((ui.available_width() - 16.0 - ui.spacing().item_spacing.x - text_width) / 2.0).max(0.0);
+    ui.horizontal(|ui| {
+        ui.add_space(left_padding);
+        let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+        let stroke = egui::Stroke::new(2.0_f32, SUCCESS_CHECK_COLOR);
+        let origin = icon_rect.left_top();
+        ui.painter().line_segment([origin + egui::vec2(2.0, 8.0), origin + egui::vec2(6.0, 12.0)], stroke);
+        ui.painter().line_segment([origin + egui::vec2(6.0, 12.0), origin + egui::vec2(14.0, 3.0)], stroke);
+        ui.label(egui::RichText::new(message).color(SUCCESS_CHECK_COLOR));
+    });
 }

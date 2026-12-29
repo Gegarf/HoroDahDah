@@ -130,6 +130,18 @@ impl ProjectOverview {
 mod tests {
     use super::*;
 
+    fn totals(hours: u64, valuation: f64, worked: f64) -> ProjectTotals {
+        ProjectTotals {
+            hours,
+            valuation,
+            worked_valuation: worked,
+        }
+    }
+
+    fn names<'a>(overview: &ProjectOverview, projects: &'a [Project], desc: bool) -> Vec<&'a str> {
+        overview.rows(desc).map(|(i, _)| projects[*i].name.as_str()).collect()
+    }
+
     #[test]
     fn project_totals_preserve_mission_priority_and_worked_value_rules() {
         let projects = [
@@ -144,86 +156,34 @@ mod tests {
                 valuation: 1_000.0,
                 hours: 20,
                 sub_missions: vec![
-                    SubMission {
-                        id: 1,
-                        stage: "Esquisse".to_owned(),
-                        valuation: 50.0,
-                        hours: 1,
-                    },
-                    SubMission {
-                        id: 2,
-                        stage: "Projet".to_owned(),
-                        valuation: 200.0,
-                        hours: 0,
-                    },
+                    SubMission { id: 1, stage: "Esquisse".to_owned(), valuation: 50.0, hours: 1 },
+                    SubMission { id: 2, stage: "Projet".to_owned(), valuation: 200.0, hours: 0 },
                 ],
                 ..Project::default()
             },
         ];
-
-        assert_eq!(
-            project_totals(&projects[0]),
-            ProjectTotals {
-                hours: 2,
-                valuation: 100.0,
-                worked_valuation: 100.0,
-            }
-        );
-        assert_eq!(
-            project_totals(&projects[1]),
-            ProjectTotals {
-                hours: 1,
-                valuation: 250.0,
-                worked_valuation: 50.0,
-            }
-        );
+        assert_eq!(project_totals(&projects[0]), totals(2, 100.0, 100.0));
+        assert_eq!(project_totals(&projects[1]), totals(1, 250.0, 50.0));
         assert_eq!(project_totals(&projects[1]).hourly_rate(), Some(50.0));
         assert_eq!(project_totals(&Project::default()).hourly_rate(), None);
+
         let overview = ProjectOverview::new(&projects);
         assert_eq!(overview.totals.hourly_rate(), Some(50.0));
-        assert_eq!(
-            overview.totals,
-            ProjectTotals {
-                hours: 3,
-                valuation: 350.0,
-                worked_valuation: 150.0,
-            }
-        );
-        assert_eq!(
-            overview
-                .rows(false)
-                .map(|(index, _)| projects[*index].name.as_str())
-                .collect::<Vec<_>>(),
-            ["Alpha", "Zulu"]
-        );
-        assert_eq!(
-            overview
-                .rows(true)
-                .map(|(index, _)| projects[*index].name.as_str())
-                .collect::<Vec<_>>(),
-            ["Zulu", "Alpha"]
-        );
+        assert_eq!(overview.totals, totals(3, 350.0, 150.0));
+        assert_eq!(names(&overview, &projects, false), ["Alpha", "Zulu"]);
+        assert_eq!(names(&overview, &projects, true), ["Zulu", "Alpha"]);
     }
 
     #[test]
     fn overview_handles_totals_larger_than_one_hours_counter() {
         let project = Project {
             sub_missions: vec![
-                SubMission {
-                    hours: u32::MAX,
-                    valuation: 100.0,
-                    ..SubMission::default()
-                },
-                SubMission {
-                    hours: 2,
-                    valuation: 50.0,
-                    ..SubMission::default()
-                },
+                SubMission { hours: u32::MAX, valuation: 100.0, ..SubMission::default() },
+                SubMission { hours: 2, valuation: 50.0, ..SubMission::default() },
             ],
             ..Project::default()
         };
-        let projects = [project.clone(), project];
-        let overview = ProjectOverview::new(&projects);
+        let overview = ProjectOverview::new(&[project.clone(), project]);
         let expected = u64::from(u32::MAX) + 2;
         assert_eq!(overview.rows(false).next().unwrap().1.hours, expected);
         assert_eq!(overview.totals.hours, expected * 2);

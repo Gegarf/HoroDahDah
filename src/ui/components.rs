@@ -2,6 +2,25 @@ use eframe::egui;
 use std::{fs, path::PathBuf, time::Duration};
 
 pub(super) const ACCENT_COLOR: egui::Color32 = egui::Color32::from_rgb(183, 146, 0);
+pub(super) const ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(238, 154, 137);
+pub(super) const SUCCESS_COLOR: egui::Color32 = egui::Color32::from_rgb(150, 203, 169);
+pub(super) const WARNING_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 80, 80);
+pub(super) const DANGER_COLOR: egui::Color32 = egui::Color32::from_rgb(190, 45, 45);
+pub(super) const MUTED_COLOR: egui::Color32 = egui::Color32::from_gray(145);
+pub(super) const SUBTLE_COLOR: egui::Color32 = egui::Color32::from_gray(160);
+pub(super) const LIGHT_MUTED_COLOR: egui::Color32 = egui::Color32::from_gray(165);
+pub(super) const EDIT_ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(210, 70, 70);
+pub(super) const SUCCESS_CHECK_COLOR: egui::Color32 = egui::Color32::from_rgb(90, 170, 110);
+
+#[inline]
+fn pt(center: egui::Pos2, x: f32, y: f32) -> egui::Pos2 {
+    center + egui::vec2(x, y)
+}
+
+#[inline]
+fn stroke(color: egui::Color32, width: f32) -> egui::Stroke {
+    egui::Stroke::new(width, color)
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct ThemePalette {
@@ -35,7 +54,7 @@ const DARK_THEME: ThemePalette = ThemePalette {
     ),
     missing_rate: (
         egui::Color32::from_rgb(45, 45, 50),
-        egui::Color32::from_gray(160),
+        SUBTLE_COLOR,
     ),
 };
 
@@ -128,11 +147,8 @@ pub(super) fn draw_hourly_rate_value(
         .rounding(egui::Rounding::same(16.0))
         .inner_margin(egui::Margin::symmetric(14.0, 7.0))
         .show(ui, |ui| {
-            // On garde simplement rate_text, sans condition d'alerte
-            let label = rate_text;
-
             ui.label(
-                egui::RichText::new(label)
+                egui::RichText::new(rate_text)
                     .size(14.0)
                     .strong()
                     .color(badge_fg),
@@ -151,7 +167,7 @@ pub(super) fn draw_project_hourly_rate(
             egui::RichText::new("TAUX HORAIRE")
                 .size(9.0)
                 .strong()
-                .color(egui::Color32::from_gray(145)),
+                .color(MUTED_COLOR),
         );
         draw_hourly_rate_value(ui, hourly_rate, palette);
     });
@@ -195,7 +211,7 @@ pub(super) fn popup_heading(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     ui.label(
         egui::RichText::new(subtitle)
             .size(12.0)
-            .color(egui::Color32::from_gray(145)),
+            .color(MUTED_COLOR),
     );
     ui.add_space(12.0);
     ui.separator();
@@ -241,16 +257,10 @@ pub(super) fn draw_app_icon(ui: &mut egui::Ui, icon: &egui::TextureHandle) {
 
 // Dessine le symbole d’information du bouton « À propos ».
 pub(super) fn draw_about_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
-    let center = rect.center();
-    painter.circle_stroke(center, 9.0, egui::Stroke::new(1.8_f32, color));
-    painter.circle_filled(center + egui::vec2(0.0, -4.0), 1.2, color);
-    painter.line_segment(
-        [
-            center + egui::vec2(0.0, -1.0),
-            center + egui::vec2(0.0, 5.0),
-        ],
-        egui::Stroke::new(2.0_f32, color),
-    );
+    let c = rect.center();
+    painter.circle_stroke(c, 9.0, stroke(color, 1.8));
+    painter.circle_filled(pt(c, 0.0, -4.0), 1.2, color);
+    painter.line_segment([pt(c, 0.0, -1.0), pt(c, 0.0, 5.0)], stroke(color, 2.0));
 }
 
 // Dessine l’icône de roue dentée du bouton des paramètres.
@@ -260,20 +270,18 @@ pub(super) fn draw_gear_icon(
     color: egui::Color32,
     center_color: egui::Color32,
 ) {
-    let center = rect.center();
-    let teeth: Vec<_> = (0..32)
-        .map(|index| {
-            let angle = std::f32::consts::TAU * index as f32 / 32.0;
-            let radius = if index % 4 < 2 { 8.5 } else { 6.5 };
-            center + egui::vec2(angle.cos(), angle.sin()) * radius
+    let c = rect.center();
+    let mut outline: Vec<_> = (0..32)
+        .map(|i| {
+            let a = std::f32::consts::TAU * i as f32 / 32.0;
+            let r = if i % 4 < 2 { 8.5 } else { 6.5 };
+            c + egui::vec2(a.cos(), a.sin()) * r
         })
         .collect();
-    let mut outline = teeth;
     outline.push(outline[0]);
-    let stroke = egui::Stroke::new(1.8_f32, color);
-    painter.add(egui::Shape::line(outline, stroke));
-    painter.circle_filled(center, 2.1, center_color);
-    painter.circle_stroke(center, 3.0, stroke);
+    painter.add(egui::Shape::line(outline, stroke(color, 1.8)));
+    painter.circle_filled(c, 2.1, center_color);
+    painter.circle_stroke(c, 3.0, stroke(color, 1.8));
 }
 
 // Représente le changement de thème par un soleil ou une lune.
@@ -284,20 +292,17 @@ pub(super) fn draw_theme_icon(
     color: egui::Color32,
     button_fill: egui::Color32,
 ) {
-    let center = rect.center();
+    let c = rect.center();
     if theme.dark_mode {
-        painter.circle_filled(center, 5.0, color);
+        painter.circle_filled(c, 5.0, color);
         for step in 0..8 {
-            let angle = step as f32 * std::f32::consts::TAU / 8.0;
-            let direction = egui::vec2(angle.cos(), angle.sin());
-            painter.line_segment(
-                [center + direction * 8.0, center + direction * 11.0],
-                egui::Stroke::new(1.8_f32, color),
-            );
+            let a = step as f32 * std::f32::consts::TAU / 8.0;
+            let d = egui::vec2(a.cos(), a.sin());
+            painter.line_segment([c + d * 8.0, c + d * 11.0], stroke(color, 1.8));
         }
     } else {
-        painter.circle_filled(center, 7.0, color);
-        painter.circle_filled(center + egui::vec2(3.5, -2.5), 6.0, button_fill);
+        painter.circle_filled(c, 7.0, color);
+        painter.circle_filled(pt(c, 3.5, -2.5), 6.0, button_fill);
     }
 }
 
@@ -308,28 +313,25 @@ pub(super) fn draw_plus_minus_icon(
     plus: bool,
     color: egui::Color32,
 ) {
-    let center = rect.center();
-    painter.line_segment(
-        [
-            center + egui::vec2(-5.0, 0.0),
-            center + egui::vec2(5.0, 0.0),
-        ],
-        egui::Stroke::new(2.2_f32, color),
-    );
+    let c = rect.center();
+    painter.line_segment([pt(c, -5.0, 0.0), pt(c, 5.0, 0.0)], stroke(color, 2.2));
     if plus {
-        painter.line_segment(
-            [
-                center + egui::vec2(0.0, -5.0),
-                center + egui::vec2(0.0, 5.0),
-            ],
-            egui::Stroke::new(2.2_f32, color),
-        );
+        painter.line_segment([pt(c, 0.0, -5.0), pt(c, 0.0, 5.0)], stroke(color, 2.2));
     }
 }
 
 // Crée un bouton d’action carré et lui associe son infobulle.
 pub(super) fn icon_action_button(ui: &mut egui::Ui, tooltip: &str, size: f32) -> egui::Response {
-    let fill = ui.visuals().widgets.inactive.bg_fill;
+    icon_action_button_with_fill(ui, tooltip, size, ui.visuals().widgets.inactive.bg_fill)
+}
+
+// Crée un bouton d’action carré avec un fond personnalisé.
+pub(super) fn icon_action_button_with_fill(
+    ui: &mut egui::Ui,
+    tooltip: &str,
+    size: f32,
+    fill: egui::Color32,
+) -> egui::Response {
     ui.add(
         egui::Button::new("")
             .fill(fill)
@@ -345,154 +347,85 @@ pub(super) fn draw_edit_icon(
     color: egui::Color32,
     button_fill: egui::Color32,
 ) {
-    let center = rect.center();
-    let body = [
-        center + egui::vec2(-5.0, 3.0),
-        center + egui::vec2(3.0, -6.0),
-        center + egui::vec2(6.0, -3.0),
-        center + egui::vec2(-2.0, 6.0),
-    ];
+    let c = rect.center();
+    let body = [pt(c, -5.0, 3.0), pt(c, 3.0, -6.0), pt(c, 6.0, -3.0), pt(c, -2.0, 6.0)];
     let mut outline = body.to_vec();
     outline.push(body[0]);
-    painter.add(egui::Shape::line(
-        outline,
-        egui::Stroke::new(1.8_f32, color),
-    ));
-    painter.add(egui::Shape::line(
-        vec![body[0], center + egui::vec2(-7.0, 8.0), body[3]],
-        egui::Stroke::new(1.8_f32, color),
-    ));
-    painter.line_segment(
-        [
-            center + egui::vec2(-1.5, -1.5),
-            center + egui::vec2(1.5, 1.5),
-        ],
-        egui::Stroke::new(1.2_f32, button_fill),
-    );
+    painter.add(egui::Shape::line(outline, stroke(color, 1.8)));
+    painter.add(egui::Shape::line(vec![body[0], pt(c, -7.0, 8.0), body[3]], stroke(color, 1.8)));
+    painter.line_segment([pt(c, -1.5, -1.5), pt(c, 1.5, 1.5)], stroke(button_fill, 1.2));
 }
 
 // Dessine la corbeille du bouton de suppression.
 pub(super) fn draw_trash_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
-    let center = rect.center();
-    let stroke = egui::Stroke::new(1.8_f32, color);
-    painter.line_segment(
-        [
-            center + egui::vec2(-6.0, -4.5),
-            center + egui::vec2(6.0, -4.5),
-        ],
-        stroke,
-    );
-    painter.line_segment(
-        [
-            center + egui::vec2(-2.0, -6.5),
-            center + egui::vec2(2.0, -6.5),
-        ],
-        stroke,
-    );
-    painter.line_segment(
-        [
-            center + egui::vec2(-4.5, -2.5),
-            center + egui::vec2(-3.5, 6.5),
-        ],
-        stroke,
-    );
-    painter.line_segment(
-        [
-            center + egui::vec2(4.5, -2.5),
-            center + egui::vec2(3.5, 6.5),
-        ],
-        stroke,
-    );
-    painter.line_segment(
-        [
-            center + egui::vec2(-3.5, 6.5),
-            center + egui::vec2(3.5, 6.5),
-        ],
-        stroke,
-    );
+    let c = rect.center();
+    let s = stroke(color, 1.8);
+    for (x1, y1, x2, y2) in [
+        (-6.0, -4.5, 6.0, -4.5),
+        (-2.0, -6.5, 2.0, -6.5),
+        (-4.5, -2.5, -3.5, 6.5),
+        (4.5, -2.5, 3.5, 6.5),
+        (-3.5, 6.5, 3.5, 6.5),
+    ] {
+        painter.line_segment([pt(c, x1, y1), pt(c, x2, y2)], s);
+    }
     for x in [-1.5, 1.5] {
-        painter.line_segment(
-            [center + egui::vec2(x, -1.0), center + egui::vec2(x, 4.0)],
-            egui::Stroke::new(1.2_f32, color),
-        );
+        painter.line_segment([pt(c, x, -1.0), pt(c, x, 4.0)], stroke(color, 1.2));
     }
 }
 
 // Dessine la bulle utilisée pour ouvrir les commentaires d’un projet.
 pub(super) fn draw_comment_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
-    let center = rect.center();
-    let bubble = egui::Rect::from_center_size(center, egui::vec2(16.0, 12.0));
+    let c = rect.center();
     painter.rect_stroke(
-        bubble,
+        egui::Rect::from_center_size(c, egui::vec2(16.0, 12.0)),
         egui::Rounding::same(3.0),
-        egui::Stroke::new(1.8_f32, color),
+        stroke(color, 1.8),
     );
     painter.add(egui::Shape::line(
-        vec![
-            center + egui::vec2(-4.0, 6.0),
-            center + egui::vec2(-6.0, 9.0),
-            center + egui::vec2(0.0, 6.0),
-        ],
-        egui::Stroke::new(1.8_f32, color),
+        vec![pt(c, -4.0, 6.0), pt(c, -6.0, 9.0), pt(c, 0.0, 6.0)],
+        stroke(color, 1.8),
     ));
-    painter.line_segment(
-        [
-            center + egui::vec2(-4.0, -1.0),
-            center + egui::vec2(4.0, -1.0),
-        ],
-        egui::Stroke::new(1.2_f32, color),
-    );
-    painter.line_segment(
-        [
-            center + egui::vec2(-4.0, 2.0),
-            center + egui::vec2(2.0, 2.0),
-        ],
-        egui::Stroke::new(1.2_f32, color),
-    );
+    painter.line_segment([pt(c, -4.0, -1.0), pt(c, 4.0, -1.0)], stroke(color, 1.2));
+    painter.line_segment([pt(c, -4.0, 2.0), pt(c, 2.0, 2.0)], stroke(color, 1.2));
 }
 
-// Génère l’icône de l’application intégrée à la fenêtre native.
+// Génère l’icône de l’application : une horloge dorée 64 x 64.
 pub(super) fn make_window_icon() -> egui::IconData {
-    // Génère directement une icône 64 x 64 représentant une horloge dorée.
-    let size = 64_u32;
-    let mut rgba = vec![0_u8; (size * size * 4) as usize];
-    let gold = [183, 146, 0, 255];
-    let dark = [43, 39, 33, 255];
-    let cream = [250, 245, 239, 255];
-    let center = (32.0_f32, 32.0_f32);
-    for y in 0..size {
-        for x in 0..size {
-            let px = x as f32;
-            let py = y as f32;
-            let dx = (px - center.0).abs();
-            let dy = (py - center.1).abs();
-            let corner_x = (dx - 20.0).max(0.0);
-            let corner_y = (dy - 20.0).max(0.0);
-            let rounded_background = corner_x * corner_x + corner_y * corner_y <= 12.0 * 12.0;
-            if !rounded_background {
+    const SIZE: u32 = 64;
+    const GOLD: [u8; 4] = [183, 146, 0, 255];
+    const DARK: [u8; 4] = [43, 39, 33, 255];
+    const CREAM: [u8; 4] = [250, 245, 239, 255];
+    let mut rgba = vec![0_u8; (SIZE * SIZE * 4) as usize];
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let (px, py) = (x as f32, y as f32);
+            let (dx, dy) = ((px - 32.0).abs(), (py - 32.0).abs());
+            let (cx, cy) = ((dx - 20.0).max(0.0), (dy - 20.0).max(0.0));
+            if cx * cx + cy * cy > 144.0 {
                 continue;
             }
-            let radius = ((px - center.0).powi(2) + (py - center.1).powi(2)).sqrt();
-            let mut color = gold;
-            if radius <= 21.0 {
-                color = dark;
+            let r = ((px - 32.0).powi(2) + (py - 32.0).powi(2)).sqrt();
+            let mut color = GOLD;
+            if r <= 21.0 {
+                color = DARK;
             }
-            if radius <= 18.0 {
-                color = cream;
+            if r <= 18.0 {
+                color = CREAM;
             }
             if point_segment_distance(px, py, 32.0, 32.0, 32.0, 20.0) <= 1.4
                 || point_segment_distance(px, py, 32.0, 32.0, 42.0, 35.0) <= 1.4
             {
-                color = dark;
+                color = DARK;
             }
-            let index = ((y * size + x) * 4) as usize;
-            rgba[index..index + 4].copy_from_slice(&color);
+            let i = ((y * SIZE + x) * 4) as usize;
+            rgba[i..i + 4].copy_from_slice(&color);
         }
     }
     egui::IconData {
         rgba,
-        width: size,
-        height: size,
+        width: SIZE,
+        height: SIZE,
     }
 }
 
@@ -539,14 +472,14 @@ pub(super) fn summary_card(
                 egui::RichText::new(label)
                     .size(10.0)
                     .strong()
-                    .color(egui::Color32::from_gray(160)),
+                    .color(SUBTLE_COLOR),
             );
             ui.label(
                 egui::RichText::new(value)
                     .size(20.0)
                     .strong()
                     .color(if rate_is_low {
-                        egui::Color32::from_rgb(240, 80, 80)
+                        WARNING_COLOR
                     } else {
                         palette.foreground
                     }),
@@ -556,13 +489,13 @@ pub(super) fn summary_card(
                     egui::RichText::new("ALERTE : taux sous 80 €/h")
                         .size(10.0)
                         .strong()
-                        .color(egui::Color32::from_rgb(240, 80, 80)),
+                        .color(WARNING_COLOR),
                 );
             }
             ui.label(
                 egui::RichText::new(detail)
                     .size(10.0)
-                    .color(egui::Color32::from_gray(145)),
+                    .color(MUTED_COLOR),
             );
         });
 }

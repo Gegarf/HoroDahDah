@@ -3,11 +3,13 @@ mod dialogs;
 mod projects;
 
 use components::{
-    ACCENT_COLOR, SUB_MISSION_STAGES, ThemePalette, WINDOW_RESTORE_TIMEOUT, apply_visuals,
-    draw_about_icon, draw_app_icon, draw_comment_icon, draw_edit_icon, draw_gear_icon,
-    draw_hourly_rate_value, draw_plus_minus_icon, draw_project_hourly_rate, draw_theme_icon,
-    draw_trash_icon, format_number, format_rate, icon_action_button, install_calibri_font,
-    is_below_hourly_rate, make_window_icon, popup_frame, summary_card, worked_hours_label,
+    ACCENT_COLOR, DANGER_COLOR, EDIT_ERROR_COLOR, ERROR_COLOR, LIGHT_MUTED_COLOR, MUTED_COLOR,
+    SUB_MISSION_STAGES, SUCCESS_CHECK_COLOR, SUCCESS_COLOR, ThemePalette, WINDOW_RESTORE_TIMEOUT,
+    apply_visuals, draw_about_icon, draw_app_icon, draw_comment_icon, draw_edit_icon,
+    draw_gear_icon, draw_hourly_rate_value, draw_plus_minus_icon, draw_project_hourly_rate,
+    draw_theme_icon, draw_trash_icon, format_number, format_rate, icon_action_button,
+    icon_action_button_with_fill, install_calibri_font, is_below_hourly_rate, make_window_icon,
+    popup_frame, summary_card, worked_hours_label,
 };
 
 use projects::{EditProject, EditProjectNotes, merge_field, parse_euros, project_file_error};
@@ -634,7 +636,7 @@ impl eframe::App for TrackerApp {
                             ui.label(
                                 egui::RichText::new("Suivi des projets et du temps de travail")
                                     .size(12.0)
-                                    .color(egui::Color32::from_gray(145)),
+                                    .color(MUTED_COLOR),
                             );
                         });
                         ui.with_layout(
@@ -652,13 +654,7 @@ impl eframe::App for TrackerApp {
                                 } else {
                                     theme.foreground
                                 };
-                                let about = ui
-                                    .add(
-                                        egui::Button::new("")
-                                            .fill(about_fill)
-                                            .min_size(egui::vec2(38.0, 38.0)),
-                                    )
-                                    .on_hover_text("À propos de");
+                                let about = icon_action_button_with_fill(ui, "À propos de", 38.0, about_fill);
                                 draw_about_icon(ui.painter(), about.rect, icon_color);
                                 if about.clicked() {
                                     open_about = true;
@@ -668,13 +664,7 @@ impl eframe::App for TrackerApp {
                                 } else {
                                     "Passer en mode sombre"
                                 };
-                                let theme_button = ui
-                                    .add(
-                                        egui::Button::new("")
-                                            .fill(control)
-                                            .min_size(egui::vec2(38.0, 38.0)),
-                                    )
-                                    .on_hover_text(theme_tooltip);
+                                let theme_button = icon_action_button_with_fill(ui, theme_tooltip, 38.0, control);
                                 draw_theme_icon(
                                     ui.painter(),
                                     theme_button.rect,
@@ -685,13 +675,7 @@ impl eframe::App for TrackerApp {
                                 if theme_button.clicked() {
                                     toggle_dark_mode = true;
                                 }
-                                let options = ui
-                                    .add(
-                                        egui::Button::new("")
-                                            .fill(control)
-                                            .min_size(egui::vec2(38.0, 38.0)),
-                                    )
-                                    .on_hover_text("Options");
+                                let options = icon_action_button_with_fill(ui, "Options", 38.0, control);
                                 draw_gear_icon(ui.painter(), options.rect, icon_color, control);
                                 if options.clicked() {
                                     open_options = true;
@@ -718,7 +702,7 @@ impl eframe::App for TrackerApp {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("PROJETS EN COURS").size(11.0).strong().color(ACCENT_COLOR));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(self.data_path.display().to_string()).size(10.0).color(egui::Color32::from_gray(145)));
+                    ui.label(egui::RichText::new(self.data_path.display().to_string()).size(10.0).color(MUTED_COLOR));
                 });
             });
             ui.add_space(5.0);
@@ -727,7 +711,7 @@ impl eframe::App for TrackerApp {
                     egui::Frame::group(ui.style()).fill(theme.surface_fill).inner_margin(egui::Margin::same(22.0)).show(ui, |ui| {
                         ui.vertical_centered(|ui| {
                             ui.label(egui::RichText::new("Votre espace est prêt").size(18.0).strong());
-                            ui.label(egui::RichText::new("Ajoutez un projet pour commencer.").color(egui::Color32::from_gray(165)));
+                            ui.label(egui::RichText::new("Ajoutez un projet pour commencer.").color(LIGHT_MUTED_COLOR));
                         });
                     });
                 }
@@ -833,12 +817,12 @@ impl eframe::App for TrackerApp {
                                             "{} €",
                                             format_number(valuation)
                                         ))
-                                        .color(egui::Color32::from_gray(165)),
+                                        .color(LIGHT_MUTED_COLOR),
                                     );
                                 });
                             });
                             columns[1].vertical_centered(|ui| {
-                                ui.label(egui::RichText::new(if has_sub_missions { "HEURES DES MISSIONS" } else { "HEURES TRAVAILLÉES" }).size(9.0).strong().color(egui::Color32::from_gray(145)));
+                                ui.label(egui::RichText::new(if has_sub_missions { "HEURES DES MISSIONS" } else { "HEURES TRAVAILLÉES" }).size(9.0).strong().color(MUTED_COLOR));
                                 let hours_label = worked_hours_label(hours);
                                 egui::Frame::none()
                                     .fill(theme.worked_hours_fill)
@@ -878,13 +862,7 @@ impl eframe::App for TrackerApp {
                                 } else {
                                     ui.visuals().widgets.inactive.bg_fill
                                 };
-                                let notes = ui
-                                    .add(
-                                        egui::Button::new("")
-                                            .fill(notes_fill)
-                                            .min_size(egui::vec2(34.0, 34.0)),
-                                    )
-                                    .on_hover_text(notes_tooltip);
+                                let notes = icon_action_button_with_fill(ui, notes_tooltip, 34.0, notes_fill);
                                 draw_comment_icon(
                                     ui.painter(),
                                     notes.rect,
@@ -898,13 +876,7 @@ impl eframe::App for TrackerApp {
                                     notes_request = Some(EditProjectNotes::new(project));
                                 }
                                 if !has_sub_missions {
-                                    let plus = ui
-                                        .add(
-                                            egui::Button::new("")
-                                                .fill(ACCENT_COLOR)
-                                                .min_size(egui::vec2(34.0, 34.0)),
-                                        )
-                                        .on_hover_text("Ajouter une heure");
+                                    let plus = icon_action_button_with_fill(ui, "Ajouter une heure", 34.0, ACCENT_COLOR);
                                     draw_plus_minus_icon(ui.painter(), plus.rect, true, egui::Color32::WHITE);
                                     if plus.clicked() {
                                         project_action = Some((project.id, None, 1));
@@ -943,23 +915,17 @@ impl eframe::App for TrackerApp {
                                     ui.label("Aucune mission. Vous pouvez en ajouter ci-dessous.");
                                 }
 
-//--------------------------------------------------------------------------------------------MISSIONS-------------------------------------------------------------------------------
-
                                 egui::Grid::new(("mission-grid", project.id))
-                                    .num_columns(5) // 1. Passer à 5 colonnes
+                                    .num_columns(5)
                                     .spacing([8.0, 4.0])
                                     .show(ui, |ui| {
                                         for mission in &project.sub_missions {
-                                            // Colonne 1 : Nom de l'étape
-                                            //ui.label(egui::RichText::new(&mission.stage).strong());
-                                            // Colonne de l'étape / nom de la mission avec largeur fixe
                                             ui.allocate_ui(egui::vec2(80.0, ui.spacing().interact_size.y), |ui| {
                                                 ui.set_min_width(80.0);
                                                 ui.set_max_width(80.0);
                                                 ui.label(egui::RichText::new(&mission.stage).strong());
                                             });
 
-                                            // Colonne 2 : Champ de valorisation (isole le DragValue pour un alignement parfait)
                                             let original_valuation = mission.valuation;
                                             let mut valuation = original_valuation;
                                             let response = ui.add(
@@ -979,25 +945,20 @@ impl eframe::App for TrackerApp {
                                                 ));
                                             }
 
-                                            // Colonne 3 : Heures travaillées avec largeur fixe stricte
                                             ui.allocate_ui(egui::vec2(120.0, ui.spacing().interact_size.y), |ui| {
                                                 ui.set_min_width(120.0);
                                                 ui.set_max_width(120.0);
                                                 ui.label(worked_hours_label(u64::from(mission.hours)));
                                             });
 
-                                            // Colonne 4 : MANIERE FIXE
                                             let mission_rate = (mission.hours > 0)
                                                 .then(|| mission.valuation / f64::from(mission.hours));
 
-                                            // On utilise un conteneur avec un ID unique ou scope pour éviter les fuites de taille
                                             ui.scope(|ui| {
                                                 ui.set_width(115.0);
                                                 draw_hourly_rate_value(ui, mission_rate, theme);
                                             });
 
-
-                                            // Colonne 5 : Boutons d'action (-1h, +1h, Retirer)
                                             ui.horizontal(|ui| {
                                                 let minus = ui
                                                     .add_enabled(
@@ -1015,13 +976,7 @@ impl eframe::App for TrackerApp {
                                                 if minus.clicked() {
                                                     project_action = Some((project.id, Some(mission.id), -1));
                                                 }
-                                                let plus = ui
-                                                    .add(
-                                                        egui::Button::new("")
-                                                            .fill(ACCENT_COLOR)
-                                                            .min_size(egui::vec2(30.0, 30.0)),
-                                                    )
-                                                    .on_hover_text("Ajouter une heure");
+                                                let plus = icon_action_button_with_fill(ui, "Ajouter une heure", 30.0, ACCENT_COLOR);
                                                 draw_plus_minus_icon(
                                                     ui.painter(),
                                                     plus.rect,
@@ -1045,8 +1000,6 @@ impl eframe::App for TrackerApp {
                                             ui.end_row(); // Fin de la ligne (5 éléments au total)
                                         }
                                     });
-
-   //-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
                                 let available_stages: Vec<_> = SUB_MISSION_STAGES
                                     .iter()
@@ -1090,7 +1043,7 @@ impl eframe::App for TrackerApp {
             });
             if let Some(text) = &self.refresh_error {
                 ui.add_space(5.0);
-                ui.label(egui::RichText::new(text).color(egui::Color32::from_rgb(238, 154, 137)));
+                ui.label(egui::RichText::new(text).color(ERROR_COLOR));
                 if self.restore_available {
                     ui.add_space(5.0);
                     if ui.button("Restaurer projets.json.bak").clicked() {
@@ -1100,7 +1053,7 @@ impl eframe::App for TrackerApp {
             }
             if let Some((text, is_error)) = &self.message {
                 ui.add_space(5.0);
-                let color = if *is_error { egui::Color32::from_rgb(238, 154, 137) } else { egui::Color32::from_rgb(150, 203, 169) };
+                let color = if *is_error { ERROR_COLOR } else { SUCCESS_COLOR };
                 ui.label(egui::RichText::new(text).color(color));
             }
         });
@@ -1227,109 +1180,45 @@ impl eframe::App for TrackerApp {
             self.pending_delete = Some(request);
         }
         if let Some(project) = &self.pending_delete {
-            let mut confirm = false;
-            let mut open = true;
-            egui::Window::new("Confirmer la suppression")
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .frame(popup_frame(ctx))
-                .show(ctx, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new("Suppression définitive")
-                                .size(18.0)
-                                .strong()
-                                .color(egui::Color32::from_rgb(190, 45, 45)),
-                        );
-                        ui.add_space(8.0);
-                        ui.label(format!(
-                            "Le projet « {} » et ses missions seront supprimés.",
-                            project.name
-                        ));
-                        ui.label(
-                            egui::RichText::new("Cette action est irréversible.")
-                                .size(11.0)
-                                .color(egui::Color32::from_gray(145)),
-                        );
-                        ui.add_space(16.0);
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new("Supprimer définitivement")
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(egui::Color32::from_rgb(190, 45, 45))
-                                .min_size(egui::vec2(210.0, 40.0)),
-                            )
-                            .clicked()
-                        {
-                            confirm = true;
-                        }
-                    });
-                });
-            if confirm {
-                if let Some(expected) = self.pending_delete.take() {
-                    self.remove_project(&expected);
+            let message = format!(
+                "Le projet « {} » et ses missions seront supprimés.",
+                project.name
+            );
+            match dialogs::danger_confirm_dialog(
+                ctx,
+                "Confirmer la suppression",
+                "Suppression définitive",
+                &message,
+                "Supprimer définitivement",
+            ) {
+                Some(true) => {
+                    if let Some(expected) = self.pending_delete.take() {
+                        self.remove_project(&expected);
+                    }
                 }
-            } else if !open {
-                self.pending_delete = None;
+                Some(false) => self.pending_delete = None,
+                None => {}
             }
         }
         if let Some((_, mission)) = &self.pending_mission_removal {
-            let mut confirm = false;
-            let mut open = true;
-            egui::Window::new("Confirmer le retrait")
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .frame(popup_frame(ctx))
-                .show(ctx, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new("Retrait de la mission")
-                                .size(18.0)
-                                .strong()
-                                .color(egui::Color32::from_rgb(190, 45, 45)),
-                        );
-                        ui.add_space(8.0);
-                        ui.label(format!(
-                            "Retirer la mission « {} » de ce projet ?",
-                            mission.stage
-                        ));
-                        ui.label(
-                            egui::RichText::new("Cette action est irréversible.")
-                                .size(11.0)
-                                .color(egui::Color32::from_gray(145)),
-                        );
-                        ui.add_space(16.0);
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new("Retirer la mission")
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(egui::Color32::from_rgb(190, 45, 45))
-                                .min_size(egui::vec2(210.0, 40.0)),
-                            )
-                            .clicked()
-                        {
-                            confirm = true;
-                        }
-                    });
-                });
-            if confirm {
-                if let Some((id, expected)) = self.pending_mission_removal.take() {
-                    self.remove_mission(id, &expected);
+            let message = format!(
+                "Retirer la mission « {} » de ce projet ?",
+                mission.stage
+            );
+            match dialogs::danger_confirm_dialog(
+                ctx,
+                "Confirmer le retrait",
+                "Retrait de la mission",
+                &message,
+                "Retirer la mission",
+            ) {
+                Some(true) => {
+                    if let Some((id, expected)) = self.pending_mission_removal.take() {
+                        self.remove_mission(id, &expected);
+                    }
                 }
-            } else if !open {
-                self.pending_mission_removal = None;
+                Some(false) => self.pending_mission_removal = None,
+                None => {}
             }
         }
         if self.restore_confirmation {
@@ -1407,24 +1296,41 @@ mod tests {
         TrackerApp::load(icon, options.clone(), &options, base.join("projets.json"))
     }
 
-    #[test]
-    fn first_add_creates_the_file_but_a_missing_file_is_never_recreated_by_add() {
+    fn setup_app(projects: &[Project]) -> (tempfile::TempDir, TrackerApp, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
         let mut app = test_app(&ctx, dir.path());
         let path = dir.path().join("projets.json");
+        if !projects.is_empty() {
+            create_projects(&path, projects).unwrap();
+            app.apply_refresh_result(read_projects(&path));
+        }
+        (dir, app, path)
+    }
+
+    fn named_project(name: &str) -> Project {
+        Project {
+            id: 1,
+            name: name.to_owned(),
+            ..Project::default()
+        }
+    }
+
+    #[test]
+    fn first_add_creates_the_file_but_a_missing_file_is_never_recreated_by_add() {
+        let (dir, mut app, path) = setup_app(&[]);
         assert!(app.first_creation);
         app.new_name = "Premier projet".to_owned();
         app.new_valuation = "100,50".to_owned();
         app.add_project_from_inputs();
         assert_eq!(read_projects(&path).unwrap()[0].valuation, 100.50);
-        assert!(app.new_name.is_empty());
-        assert!(app.new_valuation.is_empty());
+        assert!(app.new_name.is_empty() && app.new_valuation.is_empty());
 
         fs::remove_file(&path).unwrap();
         app.apply_refresh_result(read_projects(&path));
         assert_eq!(app.projects[0].name, "Premier projet");
         assert!(app.refresh_error.is_some());
+        let ctx = egui::Context::default();
         let mut relaunched = test_app(&ctx, dir.path());
         assert!(relaunched.refresh_error.is_some());
         for app in [&mut app, &mut relaunched] {
@@ -1432,8 +1338,7 @@ mod tests {
             app.new_valuation = "200".to_owned();
             app.add_project_from_inputs();
             assert!(!path.exists());
-            assert_eq!(app.new_name, "Second projet");
-            assert_eq!(app.new_valuation, "200");
+            assert_eq!((app.new_name.as_str(), app.new_valuation.as_str()), ("Second projet", "200"));
             assert!(
                 app.message
                     .as_ref()
@@ -1445,16 +1350,12 @@ mod tests {
     #[test]
     fn invalid_options_are_repaired_with_a_backup() {
         let dir = tempfile::tempdir().unwrap();
-        let options = dir.path().join("options.json");
-        fs::write(&options, br#"{"dark_mode":"invalid"}"#).unwrap();
-
+        fs::write(dir.path().join("options.json"), br#"{"dark_mode":"invalid"}"#).unwrap();
         let app = test_app(&egui::Context::default(), dir.path());
-
         assert_eq!(app.data_path, dir.path().join("projets.json"));
         let backups = fs::read_dir(dir.path())
             .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "bak"))
+            .filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|e| e == "bak"))
             .count();
         assert!(backups >= 1);
     }
@@ -1463,61 +1364,35 @@ mod tests {
     fn invalid_projects_can_be_restored_from_a_valid_backup() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("projets.json");
-        let project = Project {
-            id: 1,
-            name: "Projet restauré".to_owned(),
-            ..Project::default()
-        };
-        create_projects(
-            &path.with_extension("json.bak"),
-            std::slice::from_ref(&project),
-        )
-        .unwrap();
+        let project = named_project("Projet restauré");
+        create_projects(&path.with_extension("json.bak"), &[project.clone()]).unwrap();
         fs::write(&path, b"JSON corrompu").unwrap();
         let mut app = test_app(&egui::Context::default(), dir.path());
 
         assert!(app.restore_available);
         app.restore_backup();
-
-        assert!(!app.restore_available);
-        assert!(app.refresh_error.is_none());
-        assert_eq!(app.projects, vec![project]);
+        assert!(!app.restore_available && app.refresh_error.is_none());
+        assert_eq!(app.projects, [project]);
     }
 
     #[test]
     fn missing_projects_can_be_restored_from_a_valid_backup() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("projets.json");
-        let project = Project {
-            id: 1,
-            name: "Projet absent restauré".to_owned(),
-            ..Project::default()
-        };
-        create_projects(
-            &path.with_extension("json.bak"),
-            std::slice::from_ref(&project),
-        )
-        .unwrap();
+        let project = named_project("Projet absent restauré");
+        create_projects(&path.with_extension("json.bak"), &[project.clone()]).unwrap();
         let mut app = test_app(&egui::Context::default(), dir.path());
 
-        assert!(app.first_creation);
-        assert!(app.restore_available);
-        assert!(app.refresh_error.is_some());
+        assert!(app.first_creation && app.restore_available && app.refresh_error.is_some());
         app.restore_backup();
-
         assert!(path.exists());
-        assert!(!app.restore_available);
-        assert!(app.refresh_error.is_none());
-        assert_eq!(app.projects, vec![project]);
+        assert!(!app.restore_available && app.refresh_error.is_none());
+        assert_eq!(app.projects, [project]);
     }
 
     #[test]
     fn refresh_recovery_preserves_an_action_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = test_app(&egui::Context::default(), dir.path());
-        let path = dir.path().join("projets.json");
-        create_projects(&path, &[]).unwrap();
-        app.apply_refresh_result(read_projects(&path));
+        let (_dir, mut app, path) = setup_app(&[Project::default()]);
         fs::remove_file(&path).unwrap();
         app.apply_refresh_result(read_projects(&path));
         assert!(app.refresh_error.is_some());
@@ -1539,23 +1414,11 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = test_app(&ctx, dir.path());
         let path = dir.path().join("projets.json");
-        create_projects(
-            &path,
-            &[Project {
-                id: 1,
-                hours: 2,
-                ..Project::default()
-            }],
-        )
-        .unwrap();
+        create_projects(&path, &[Project { id: 1, hours: 2, ..Project::default() }]).unwrap();
 
         app.start_refresh(&ctx);
-        let result = app
-            .refresh_receiver
-            .take()
-            .unwrap()
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap();
+        let result = app.refresh_receiver.take().unwrap()
+            .recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(app.projects.is_empty());
         app.apply_refresh_result(result);
         assert_eq!(app.projects[0].hours, 2);
@@ -1564,8 +1427,6 @@ mod tests {
 
     #[test]
     fn editing_one_field_preserves_an_external_change_to_another() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("projets.json");
         let project = Project {
             id: 1,
             name: "Original".to_owned(),
@@ -1573,56 +1434,42 @@ mod tests {
             ..Project::default()
         };
         let mut editor = EditProject::new(&project);
-        create_projects(&path, &[project]).unwrap();
-        let mut app = test_app(&egui::Context::default(), dir.path());
+        let (_dir, mut app, path) = setup_app(&[project]);
 
-        update_projects(&path, |projects| {
-            projects[0].valuation = 24.678;
+        update_projects(&path, |p| {
+            p[0].valuation = 24.678;
             Ok(())
         })
         .unwrap();
         editor.name = "Nouveau nom".to_owned();
         editor.save(&mut app);
         let saved = read_projects(&path).unwrap();
-        assert_eq!(saved[0].name, "Nouveau nom");
-        assert_eq!(saved[0].valuation, 24.678);
+        assert_eq!((saved[0].name.as_str(), saved[0].valuation), ("Nouveau nom", 24.678));
         assert_eq!(editor.valuation, "24,678");
         assert!(editor.save_error.is_none());
 
-        update_projects(&path, |projects| {
-            projects[0].name = "Nom de l’autre poste".to_owned();
+        update_projects(&path, |p| {
+            p[0].name = "Nom de l’autre poste".to_owned();
             Ok(())
         })
         .unwrap();
         editor.name = "Nom en cours de saisie".to_owned();
         editor.save(&mut app);
-        assert_eq!(
-            read_projects(&path).unwrap()[0].name,
-            "Nom de l’autre poste"
-        );
+        assert_eq!(read_projects(&path).unwrap()[0].name, "Nom de l’autre poste");
         assert_eq!(editor.name, "Nom en cours de saisie");
-        assert!(
-            editor
-                .save_error
-                .as_deref()
-                .unwrap()
-                .contains("autre poste")
-        );
+        assert!(editor.save_error.as_deref().unwrap().contains("autre poste"));
     }
 
     #[test]
     fn an_unsaved_comment_can_be_retried_after_a_write_conflict() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("projets.json");
-        let mut app = test_app(&egui::Context::default(), dir.path());
         let project = Project {
             id: 1,
             notes: "Note initiale".to_owned(),
             ..Project::default()
         };
+        let (_dir, mut app, path) = setup_app(&[project.clone()]);
         let mut editor = EditProjectNotes::new(&project);
         editor.notes = "Saisie conservée".to_owned();
-        create_projects(&path, &[project]).unwrap();
         update_projects(&path, |_| {
             editor.save(&mut app);
             assert!(editor.save_error.is_some());
@@ -1635,60 +1482,38 @@ mod tests {
         assert!(editor.save_error.is_none());
         assert_eq!(read_projects(&path).unwrap()[0].notes, "Saisie conservée");
 
-        update_projects(&path, |projects| {
-            projects[0].notes = "Note de l’autre poste".to_owned();
+        update_projects(&path, |p| {
+            p[0].notes = "Note de l’autre poste".to_owned();
             Ok(())
         })
         .unwrap();
         editor.notes = "Autre saisie locale".to_owned();
         editor.save(&mut app);
-        assert!(
-            editor
-                .save_error
-                .as_deref()
-                .unwrap()
-                .contains("autre poste")
-        );
-        assert_eq!(
-            read_projects(&path).unwrap()[0].notes,
-            "Note de l’autre poste"
-        );
+        assert!(editor.save_error.as_deref().unwrap().contains("autre poste"));
+        assert_eq!(read_projects(&path).unwrap()[0].notes, "Note de l’autre poste");
     }
 
     #[test]
     fn editing_a_name_can_remove_surrounding_spaces() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("projets.json");
         let project = Project {
             id: 1,
             name: "  Projet  ".to_owned(),
             ..Project::default()
         };
-        create_projects(&path, std::slice::from_ref(&project)).unwrap();
-        let mut app = test_app(&egui::Context::default(), dir.path());
+        let (_dir, mut app, path) = setup_app(&[project.clone()]);
         let mut editor = EditProject::new(&project);
         editor.name = "Projet".to_owned();
-
         editor.save(&mut app);
-
         assert!(editor.save_error.is_none());
         assert_eq!(read_projects(&path).unwrap()[0].name, "Projet");
     }
 
     #[test]
     fn deletion_requires_a_new_confirmation_after_the_project_changes() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("projets.json");
-        let original = Project {
-            id: 1,
-            name: "Projet".to_owned(),
-            ..Project::default()
-        };
-        create_projects(&path, std::slice::from_ref(&original)).unwrap();
-        let mut app = test_app(&egui::Context::default(), dir.path());
-
-        let changed = update_projects(&path, |projects| {
-            projects[0].hours = 3;
+        let original = named_project("Projet");
+        let (_dir, mut app, path) = setup_app(&[original.clone()]);
+        let changed = update_projects(&path, |p| {
+            p[0].hours = 3;
             Ok(())
         })
         .unwrap();
@@ -1697,17 +1522,14 @@ mod tests {
         assert!(
             app.message
                 .as_ref()
-                .is_some_and(|(message, error)| *error && message.contains("a changé"))
+                .is_some_and(|(m, e)| *e && m.contains("a changé"))
         );
-
         app.remove_project(&changed[0]);
         assert!(read_projects(&path).unwrap().is_empty());
     }
 
     #[test]
     fn a_mission_with_new_hours_cannot_be_removed_by_an_old_confirmation() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("projets.json");
         let mission = SubMission {
             id: 1,
             stage: "Esquisse".to_owned(),
@@ -1718,17 +1540,14 @@ mod tests {
             sub_missions: vec![mission.clone()],
             ..Project::default()
         };
-        create_projects(&path, &[project]).unwrap();
-        let mut app = test_app(&egui::Context::default(), dir.path());
-
-        let changed = update_projects(&path, |projects| {
-            projects[0].sub_missions[0].hours = 3;
+        let (_dir, mut app, path) = setup_app(&[project]);
+        let changed = update_projects(&path, |p| {
+            p[0].sub_missions[0].hours = 3;
             Ok(())
         })
         .unwrap();
         app.remove_mission(1, &mission);
         assert_eq!(read_projects(&path).unwrap(), changed);
-
         app.remove_mission(1, &changed[0].sub_missions[0]);
         assert!(read_projects(&path).unwrap()[0].sub_missions.is_empty());
     }

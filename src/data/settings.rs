@@ -117,16 +117,18 @@ pub(crate) fn write_settings_file(path: &Path, settings: &Settings) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    fn setup(contents: &[u8]) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("options.json");
+        fs::write(&path, contents).unwrap();
+        (dir, path)
+    }
 
     #[test]
     fn refresh_is_fixed_but_saved_options_remain_compatible() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("options.json");
-        fs::write(
-            &path,
-            br#"{"data_path":"projets.json","refresh_seconds":60,"dark_mode":true}"#,
-        )
-        .unwrap();
+        let (_dir, path) = setup(br#"{"data_path":"projets.json","refresh_seconds":60,"dark_mode":true}"#);
         let settings = read_settings(&path, &path).unwrap().unwrap();
         assert!(settings.dark_mode);
         assert_eq!(PROJECT_REFRESH_INTERVAL, Duration::from_secs(1));
@@ -143,7 +145,6 @@ mod tests {
         let mut settings: Settings =
             serde_json::from_str(r#"{"data_path":"projets.json","refresh_seconds":5}"#).unwrap();
         assert!(!settings.maximized);
-
         settings.maximized = true;
         let serialized = serde_json::to_value(settings).unwrap();
         assert_eq!(serialized["maximized"], true);
@@ -152,33 +153,27 @@ mod tests {
 
     #[test]
     fn invalid_options_are_preserved_byte_for_byte_before_overwriting() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("options.json");
-        let bad_utf8 = b"{\xff";
-        let bad_values = br#"{"dark_mode":"invalid","refresh_seconds":5}"#;
-        for broken in [bad_utf8.as_slice(), bad_values.as_slice()] {
+        let (dir, path) = setup(b"");
+        let broken_cases: [&[u8]; 2] = [b"{\xff", br#"{"dark_mode":"invalid","refresh_seconds":5}"#];
+        for broken in broken_cases {
             fs::write(&path, broken).unwrap();
             assert!(read_settings(&path, &path).is_err());
-            write_settings_file(
-                &path,
-                &Settings {
-                    dark_mode: true,
-                    maximized: true,
-                    ..Settings::default()
-                },
-            )
+            write_settings_file(&path, &Settings {
+                dark_mode: true,
+                maximized: true,
+                ..Settings::default()
+            })
             .unwrap();
             let restored = read_settings(&path, &path).unwrap().unwrap();
             assert!(restored.dark_mode && restored.maximized);
         }
-        let backups = fs::read_dir(dir.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|file| file.extension().is_some_and(|ext| ext == "bak"))
-            .map(|file| fs::read(file).unwrap())
-            .collect::<Vec<_>>();
+        let backups: Vec<_> = fs::read_dir(dir.path()).unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "bak"))
+            .map(|p| fs::read(p).unwrap())
+            .collect();
         assert_eq!(backups.len(), 2);
-        assert!(backups.contains(&bad_utf8.to_vec()));
-        assert!(backups.contains(&bad_values.to_vec()));
+        assert!(backups.contains(&broken_cases[0].to_vec()));
+        assert!(backups.contains(&broken_cases[1].to_vec()));
     }
 }
