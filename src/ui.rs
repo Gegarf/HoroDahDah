@@ -122,14 +122,26 @@ impl TrackerApp {
         let mut first_creation = false;
         let mut refresh_error = None;
         let mut restore_available = false;
+        let mut file_ready = false;
         match read_projects(&data_path) {
             Ok(loaded) => {
                 projects = loaded;
-                if new_install && let Err(error) = write_settings_file(&settings_path, &settings) {
-                    message = Some((
-                        format!("Impossible d’enregistrer les préférences : {error}"),
-                        true,
-                    ));
+                file_ready = true;
+            }
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && !can_restore_projects(&data_path, &error) =>
+            {
+                // Ni le fichier ni sa sauvegarde n’existent : recrée un fichier vide pour démarrer.
+                match create_projects(&data_path, &[]) {
+                    Ok(()) => file_ready = true,
+                    Err(create_error) => {
+                        first_creation = new_install;
+                        refresh_error = Some(format!(
+                            "Création impossible : {}",
+                            project_file_error(&create_error)
+                        ));
+                    }
                 }
             }
             Err(error) if new_install && error.kind() == io::ErrorKind::NotFound => {
@@ -149,6 +161,13 @@ impl TrackerApp {
                     project_file_error(&error)
                 ))
             }
+        }
+        if file_ready && new_install && let Err(error) = write_settings_file(&settings_path, &settings)
+        {
+            message = Some((
+                format!("Impossible d’enregistrer les préférences : {error}"),
+                true,
+            ));
         }
         let options_sort_descending = settings.sort_descending;
         let window_restore_pending = Some(settings.maximized);
@@ -1299,12 +1318,12 @@ mod tests {
     fn setup_app(projects: &[Project]) -> (tempfile::TempDir, TrackerApp, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
-        let mut app = test_app(&ctx, dir.path());
         let path = dir.path().join("projets.json");
         if !projects.is_empty() {
+            // Crée le fichier avant le chargement, qui recrée un fichier vide s’il est absent.
             create_projects(&path, projects).unwrap();
-            app.apply_refresh_result(read_projects(&path));
         }
+        let app = test_app(&ctx, dir.path());
         (dir, app, path)
     }
 
@@ -1317,34 +1336,49 @@ mod tests {
     }
 
     #[test]
-    fn first_add_creates_the_file_but_a_missing_file_is_never_recreated_by_add() {
+    fn missing_file_and_backup_are_recreated_at_startup_but_not_by_add() {
         let (dir, mut app, path) = setup_app(&[]);
-        assert!(app.first_creation);
+        let backup_path = path.with_extension("json.bak");
+        assert!(path.exists());
+        assert!(!backup_path.exists());
+        assert!(app.projects.is_empty());
+        assert!(app.refresh_error.is_none());
+
         app.new_name = "Premier projet".to_owned();
         app.new_valuation = "100,50".to_owned();
         app.add_project_from_inputs();
         assert_eq!(read_projects(&path).unwrap()[0].valuation, 100.50);
         assert!(app.new_name.is_empty() && app.new_valuation.is_empty());
 
+        // Sans fichier ni sauvegarde, la session en cours ne recrée rien à l’ajout.
         fs::remove_file(&path).unwrap();
+        fs::remove_file(&backup_path).unwrap();
         app.apply_refresh_result(read_projects(&path));
         assert_eq!(app.projects[0].name, "Premier projet");
         assert!(app.refresh_error.is_some());
+
+        app.new_name = "Second projet".to_owned();
+        app.new_valuation = "200".to_owned();
+        app.add_project_from_inputs();
+        assert!(!path.exists());
+        assert_eq!(
+            (app.new_name.as_str(), app.new_valuation.as_str()),
+            ("Second projet", "200")
+        );
+        assert!(
+            app.message
+                .as_ref()
+                .is_some_and(|(text, error)| *error && text.contains("introuvable"))
+        );
+
+        // Au prochain lancement, le fichier vide est recréé automatiquement.
         let ctx = egui::Context::default();
-        let mut relaunched = test_app(&ctx, dir.path());
-        assert!(relaunched.refresh_error.is_some());
-        for app in [&mut app, &mut relaunched] {
-            app.new_name = "Second projet".to_owned();
-            app.new_valuation = "200".to_owned();
-            app.add_project_from_inputs();
-            assert!(!path.exists());
-            assert_eq!((app.new_name.as_str(), app.new_valuation.as_str()), ("Second projet", "200"));
-            assert!(
-                app.message
-                    .as_ref()
-                    .is_some_and(|(text, error)| *error && text.contains("introuvable"))
-            );
-        }
+        let relaunched = test_app(&ctx, dir.path());
+        assert!(path.exists());
+        assert_eq!(read_projects(&path).unwrap(), []);
+        assert!(relaunched.projects.is_empty());
+        assert!(relaunched.refresh_error.is_none());
+        assert!(!relaunched.restore_available);
     }
 
     #[test]
@@ -1414,7 +1448,15 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = test_app(&ctx, dir.path());
         let path = dir.path().join("projets.json");
-        create_projects(&path, &[Project { id: 1, hours: 2, ..Project::default() }]).unwrap();
+        update_projects(&path, |projects| {
+            projects.push(Project {
+                id: 1,
+                hours: 2,
+                ..Project::default()
+            });
+            Ok(())
+        })
+        .unwrap();
 
         app.start_refresh(&ctx);
         let result = app.refresh_receiver.take().unwrap()

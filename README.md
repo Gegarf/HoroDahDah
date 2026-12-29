@@ -27,7 +27,7 @@ Téléchargez [HoroDahDah.exe](https://github.com/Gegarf/HoroDahDah/releases/lat
 
 - **Projets** · Saisissez un nom et une valeur, puis cliquez sur **Ajouter**. Cliquez sur un projet pour afficher ses missions. Les boutons d’heures agissent à l’échelle du projet ou de ses missions, selon sa configuration.
 - **Taux horaire** · Le taux tient compte des montants des projets ou missions qui ont des heures saisies. La valeur totale affichée comprend aussi les montants sans heures.
-- **Fichier de données** · L’actualisation automatique se fait toutes les secondes. Si `projets.json` disparaît, restaurez-le à côté de l’exécutable avant de reprendre la saisie. Si le fichier est absent ou si son JSON est corrompu, le bouton **Restaurer projets.json.bak** permet de le recréer après confirmation.
+- **Fichier de données** · L’actualisation automatique se fait toutes les secondes. Au lancement, si `projets.json` et `projets.json.bak` sont tous les deux absents, un fichier `projets.json` vide est recréé automatiquement. Si `projets.json` disparaît en cours d’utilisation, restaurez-le à côté de l’exécutable avant de reprendre la saisie. Si le fichier est absent ou si son JSON est corrompu, le bouton **Restaurer projets.json.bak** permet de le recréer après confirmation.
 - **Options locales** · Le thème, le tri, la fréquence d’actualisation et l’état maximisé sont enregistrés dans `%APPDATA%\SuiviStudio\options.json`. Une version illisible remplacée est conservée à côté, dans un fichier `options.json.*.bak`.
 - **Mises à jour** · Pour un exécutable partagé en réseau, privilégiez le remplacement manuel. Pour une copie locale, **À propos** permet d’installer une version disponible après vérification de son empreinte SHA‑256.
 
