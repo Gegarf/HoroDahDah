@@ -1,11 +1,20 @@
 use super::components::{
-    ACCENT_COLOR, SUB_MISSION_STAGES, ThemePalette, draw_hourly_rate_value, draw_plus_minus_icon,
+    ACCENT_COLOR, ThemePalette, draw_hourly_rate_value, draw_plus_minus_icon,
     draw_trash_icon, icon_action_button, icon_action_button_with_fill, worked_hours_label,
 };
 use super::editors::merge_field;
 use super::{TrackerApp, UiActions};
 use crate::data::Project;
 use eframe::egui;
+
+// Étapes disponibles lors de l'ajout d'une mission à un projet.
+pub(super) const SUB_MISSION_STAGES: [&str; 5] = [
+    "Esquisse",
+    "Avant-Projet",
+    "Projet",
+    "Chantier",
+    "Administratif",
+];
 
 // Montant en cours de saisie pour une mission, avec sa valeur de référence.
 pub(super) struct MissionValuationDraft {

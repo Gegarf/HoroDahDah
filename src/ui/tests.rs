@@ -1,5 +1,13 @@
-use super::*;
-use std::fs;
+use super::components::ThemePalette;
+use super::editors::{EditProject, EditProjectNotes, parse_euros};
+use super::TrackerApp;
+use crate::data::{Project, SubMission, create_projects, read_projects, update_projects};
+use eframe::egui;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 fn test_app(ctx: &egui::Context, base: &Path) -> TrackerApp {
     let icon = ctx.load_texture(
@@ -732,4 +740,15 @@ fn invalid_editor_message_is_drawn_on_consecutive_frames() {
             .iter()
             .any(|shape| contains_error(&shape.shape))
     );
+}
+
+#[test]
+fn theme_palettes_keep_rate_states_distinct_in_both_modes() {
+    for dark_mode in [false, true] {
+        let palette = ThemePalette::for_mode(dark_mode);
+        assert_ne!(palette.surface_fill, palette.panel_fill);
+        assert_eq!(palette.rate_colors(true, true), palette.low_rate);
+        assert_eq!(palette.rate_colors(false, true), palette.valid_rate);
+        assert_eq!(palette.rate_colors(false, false), palette.missing_rate);
+    }
 }

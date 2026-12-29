@@ -1,5 +1,5 @@
 use eframe::egui;
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, path::PathBuf};
 
 pub(super) const ACCENT_COLOR: egui::Color32 = egui::Color32::from_rgb(183, 146, 0);
 pub(super) const ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(238, 154, 137);
@@ -82,24 +82,6 @@ const LIGHT_THEME: ThemePalette = ThemePalette {
 
 // Seuil utilisé pour signaler visuellement un taux horaire faible.
 const LOW_HOURLY_RATE_EUR: f64 = 80.0;
-pub(super) const WINDOW_RESTORE_TIMEOUT: Duration = Duration::from_secs(2);
-// Étapes disponibles lors de l'ajout d'une mission à un projet.
-pub(super) const SUB_MISSION_STAGES: [&str; 5] = [
-    "Esquisse",
-    "Avant-Projet",
-    "Projet",
-    "Chantier",
-    "Administratif",
-];
-
-pub(super) fn draw_editor_error(ui: &mut egui::Ui, error: Option<&str>) -> bool {
-    let Some(error) = error else {
-        return false;
-    };
-    ui.label(egui::RichText::new(error).color(ui.visuals().error_fg_color));
-    ui.button("Réessayer l’enregistrement").clicked()
-}
-
 // Formate le compteur d’heures avec le singulier ou le pluriel approprié.
 pub(super) fn worked_hours_label(hours: u64) -> String {
     if hours == 1 {
@@ -453,65 +435,20 @@ pub(super) fn format_rate(value: f64) -> String {
     format!("{} €/h", format_number(value))
 }
 
-// Construit une carte récapitulative avec le style commun du tableau de bord.
-pub(super) fn summary_card(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: &str,
-    detail: &str,
-    rate_is_low: bool,
-) {
-    let palette = ThemePalette::for_mode(ui.visuals().dark_mode);
-    egui::Frame::group(ui.style())
-        .fill(palette.surface_fill)
-        .stroke(egui::Stroke::new(1.0_f32, palette.summary_stroke))
-        .inner_margin(egui::Margin::same(12.0))
-        .show(ui, |ui| {
-            ui.set_min_height(70.0);
-            ui.label(
-                egui::RichText::new(label)
-                    .size(10.0)
-                    .strong()
-                    .color(SUBTLE_COLOR),
-            );
-            ui.label(
-                egui::RichText::new(value)
-                    .size(20.0)
-                    .strong()
-                    .color(if rate_is_low {
-                        WARNING_COLOR
-                    } else {
-                        palette.foreground
-                    }),
-            );
-            if rate_is_low {
-                ui.label(
-                    egui::RichText::new("ALERTE : taux sous 80 €/h")
-                        .size(10.0)
-                        .strong()
-                        .color(WARNING_COLOR),
-                );
-            }
-            ui.label(
-                egui::RichText::new(detail)
-                    .size(10.0)
-                    .color(MUTED_COLOR),
-            );
-        });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn theme_palettes_keep_rate_states_distinct_in_both_modes() {
-        for dark_mode in [false, true] {
-            let palette = ThemePalette::for_mode(dark_mode);
-            assert_ne!(palette.surface_fill, palette.panel_fill);
-            assert_eq!(palette.rate_colors(true, true), palette.low_rate);
-            assert_eq!(palette.rate_colors(false, true), palette.valid_rate);
-            assert_eq!(palette.rate_colors(false, false), palette.missing_rate);
-        }
-    }
+// Affiche une ligne de statut de succès centrée avec une icône check.
+pub(super) fn success_status_row(ui: &mut egui::Ui, message: &str) {
+    let font_id = ui.style().text_styles[&egui::TextStyle::Body].clone();
+    let text_width = ui.fonts(|fonts| {
+        fonts.layout_no_wrap(message.to_owned(), font_id, SUCCESS_CHECK_COLOR).size().x
+    });
+    let left_padding = ((ui.available_width() - 16.0 - ui.spacing().item_spacing.x - text_width) / 2.0).max(0.0);
+    ui.horizontal(|ui| {
+        ui.add_space(left_padding);
+        let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+        let stroke = egui::Stroke::new(2.0_f32, SUCCESS_CHECK_COLOR);
+        let origin = icon_rect.left_top();
+        ui.painter().line_segment([origin + egui::vec2(2.0, 8.0), origin + egui::vec2(6.0, 12.0)], stroke);
+        ui.painter().line_segment([origin + egui::vec2(6.0, 12.0), origin + egui::vec2(14.0, 3.0)], stroke);
+        ui.label(egui::RichText::new(message).color(SUCCESS_CHECK_COLOR));
+    });
 }

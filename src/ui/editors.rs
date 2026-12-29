@@ -1,5 +1,5 @@
 use super::components::{
-    EDIT_ERROR_COLOR, MUTED_COLOR, draw_editor_error, popup_frame, popup_heading, popup_section,
+    EDIT_ERROR_COLOR, MUTED_COLOR, popup_frame, popup_heading, popup_section,
 };
 use super::TrackerApp;
 use crate::data::Project;
@@ -353,4 +353,12 @@ impl TrackerApp {
             self.editing_project_notes = Some(notes);
         }
     }
+}
+
+fn draw_editor_error(ui: &mut egui::Ui, error: Option<&str>) -> bool {
+    let Some(error) = error else {
+        return false;
+    };
+    ui.label(egui::RichText::new(error).color(ui.visuals().error_fg_color));
+    ui.button("Réessayer l’enregistrement").clicked()
 }

@@ -1,5 +1,9 @@
-use super::components::{popup_heading, popup_section};
-use super::*;
+use super::components::{
+    ACCENT_COLOR, DANGER_COLOR, ERROR_COLOR, MUTED_COLOR, SUCCESS_COLOR,
+    draw_about_icon, popup_frame, popup_heading, popup_section, success_status_row,
+};
+use super::TrackerApp;
+use eframe::egui;
 
 impl TrackerApp {
     pub(super) fn draw_restore_confirmation(&mut self, ctx: &egui::Context) {
@@ -36,46 +40,6 @@ impl TrackerApp {
             self.restore_confirmation = false;
             self.restore_backup();
         }
-    }
-
-    pub(super) fn draw_add_project(
-        ui: &mut egui::Ui,
-        theme: ThemePalette,
-        new_name: &mut String,
-        new_valuation: &mut String,
-    ) -> bool {
-        egui::Frame::group(ui.style())
-            .fill(theme.surface_fill)
-            .inner_margin(egui::Margin::same(14.0))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.label(
-                    egui::RichText::new("AJOUTER UN PROJET")
-                        .size(11.0)
-                        .strong()
-                        .color(ACCENT_COLOR),
-                );
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Nom");
-                    ui.add(
-                        egui::TextEdit::singleline(new_name)
-                            .hint_text("000_Projet")
-                            .desired_width(240.0),
-                    );
-                    ui.label("Valeur (€)");
-                    ui.add(
-                        egui::TextEdit::singleline(new_valuation)
-                            .hint_text("1000")
-                            .desired_width(100.0),
-                    );
-                    let valid = !new_name.trim().is_empty() && parse_euros(new_valuation).is_some();
-                    ui.add_enabled(valid, egui::Button::new(" Ajouter ").fill(ACCENT_COLOR))
-                        .clicked()
-                })
-                .inner
-            })
-            .inner
     }
 
     // Affiche les informations de version et les actions de mise à jour.
@@ -270,22 +234,4 @@ pub(super) fn danger_confirm_dialog(
     } else {
         None
     }
-}
-
-// Affiche une ligne de statut de succès centrée avec une icône check.
-fn success_status_row(ui: &mut egui::Ui, message: &str) {
-    let font_id = ui.style().text_styles[&egui::TextStyle::Body].clone();
-    let text_width = ui.fonts(|fonts| {
-        fonts.layout_no_wrap(message.to_owned(), font_id, SUCCESS_CHECK_COLOR).size().x
-    });
-    let left_padding = ((ui.available_width() - 16.0 - ui.spacing().item_spacing.x - text_width) / 2.0).max(0.0);
-    ui.horizontal(|ui| {
-        ui.add_space(left_padding);
-        let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-        let stroke = egui::Stroke::new(2.0_f32, SUCCESS_CHECK_COLOR);
-        let origin = icon_rect.left_top();
-        ui.painter().line_segment([origin + egui::vec2(2.0, 8.0), origin + egui::vec2(6.0, 12.0)], stroke);
-        ui.painter().line_segment([origin + egui::vec2(6.0, 12.0), origin + egui::vec2(14.0, 3.0)], stroke);
-        ui.label(egui::RichText::new(message).color(SUCCESS_CHECK_COLOR));
-    });
 }
