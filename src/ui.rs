@@ -1,9 +1,9 @@
 mod components;
 mod dialogs;
-mod projects;
+mod editors;
 
 use components::{
-    ACCENT_COLOR, DANGER_COLOR, EDIT_ERROR_COLOR, ERROR_COLOR, LIGHT_MUTED_COLOR, MUTED_COLOR,
+    ACCENT_COLOR, DANGER_COLOR, ERROR_COLOR, LIGHT_MUTED_COLOR, MUTED_COLOR,
     SUB_MISSION_STAGES, SUCCESS_CHECK_COLOR, SUCCESS_COLOR, ThemePalette, WINDOW_RESTORE_TIMEOUT,
     apply_visuals, draw_about_icon, draw_app_icon, draw_comment_icon, draw_edit_icon,
     draw_gear_icon, draw_hourly_rate_value, draw_plus_minus_icon, draw_project_hourly_rate,
@@ -12,7 +12,7 @@ use components::{
     popup_frame, summary_card, worked_hours_label,
 };
 
-use projects::{EditProject, EditProjectNotes, merge_field, parse_euros, project_file_error};
+use editors::{EditProject, EditProjectNotes, merge_field, parse_euros, project_file_error};
 
 use crate::data::{
     PROJECT_REFRESH_INTERVAL, Project, ProjectOverview, Settings, SubMission, can_restore_projects,
