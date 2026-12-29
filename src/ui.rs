@@ -14,7 +14,7 @@ use editors::{EditProject, EditProjectNotes, project_file_error};
 use missions::{MissionValuationDraft, SUB_MISSION_STAGES};
 
 use crate::data::{
-    PROJECT_REFRESH_INTERVAL, Project, ProjectOverview, Settings, SubMission, can_restore_projects,
+    MAX_HOURS, Project, ProjectOverview, Settings, SubMission, can_restore_projects,
     create_projects, data_file_path, new_sub_mission_id, read_projects, read_settings,
     settings_file_path, write_settings_file,
 };
@@ -75,6 +75,7 @@ struct TrackerApp {
     window_restore_started: Instant,
     last_maximized: Option<bool>,
     options_sort_descending: bool,
+    options_refresh_seconds: u64,
     options_open: bool,
     options_message: Option<(String, bool)>,
     about_open: bool,
@@ -132,9 +133,9 @@ impl TrackerApp {
             };
         if repair_settings && let Some((previous_error, _)) = message.take() {
             let repair_result = write_settings_file(&settings_path, &defaults);
-            new_install = true;
             let repair_message = match repair_result {
                 Ok(()) => {
+                    new_install = true;
                     format!("{previous_error} Les valeurs par défaut ont été restaurées.")
                 }
                 Err(error) => format!("{previous_error} Réparation impossible : {error}"),
@@ -193,6 +194,7 @@ impl TrackerApp {
             ));
         }
         let options_sort_descending = settings.sort_descending;
+        let options_refresh_seconds = settings.refresh_seconds;
         let window_restore_pending = Some(settings.maximized);
         Self {
             app_icon,
@@ -217,6 +219,7 @@ impl TrackerApp {
             window_restore_started: Instant::now(),
             last_maximized: None,
             options_sort_descending,
+            options_refresh_seconds,
             options_open: false,
             options_message: None,
             about_open: false,
@@ -458,8 +461,9 @@ impl TrackerApp {
 
         if !self.options_open {
             self.poll_refresh();
+            let refresh_interval = Duration::from_secs(self.settings.refresh_seconds);
             if self.refresh_receiver.is_none()
-                && self.last_refresh.elapsed() >= PROJECT_REFRESH_INTERVAL
+                && self.last_refresh.elapsed() >= refresh_interval
             {
                 self.start_refresh(ctx);
             }
@@ -535,6 +539,7 @@ impl TrackerApp {
         }
         if actions.open_options {
             self.options_sort_descending = self.settings.sort_descending;
+            self.options_refresh_seconds = self.settings.refresh_seconds;
             self.options_message = None;
             self.options_open = true;
         }
@@ -557,6 +562,12 @@ impl TrackerApp {
                     &mut project.hours
                 };
                 if change > 0 {
+                    if *hours >= MAX_HOURS {
+                        return Err(format!(
+                            "Le compteur d’heures ne peut pas dépasser {}.",
+                            MAX_HOURS
+                        ));
+                    }
                     *hours = hours
                         .checked_add(1)
                         .ok_or_else(|| "Le compteur d’heures a atteint sa limite.".to_owned())?;
@@ -673,7 +684,8 @@ impl TrackerApp {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         if !self.options_open && self.refresh_receiver.is_none() {
-            let wait = PROJECT_REFRESH_INTERVAL.saturating_sub(self.last_refresh.elapsed());
+            let refresh_interval = Duration::from_secs(self.settings.refresh_seconds);
+            let wait = refresh_interval.saturating_sub(self.last_refresh.elapsed());
             ctx.request_repaint_after(wait);
         }
     }

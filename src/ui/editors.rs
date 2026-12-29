@@ -2,7 +2,7 @@ use super::components::{
     EDIT_ERROR_COLOR, MUTED_COLOR, popup_frame, popup_heading, popup_section,
 };
 use super::TrackerApp;
-use crate::data::Project;
+use crate::data::{Project, MAX_VALUATION};
 use eframe::egui;
 use std::io;
 
@@ -85,6 +85,17 @@ impl EditProject {
         parse_euros(&self.valuation)
             .filter(|_| !name.is_empty())
             .map(|value| (name, Some(value)))
+    }
+
+    pub(super) fn name_is_valid(&self) -> bool {
+        !self.name.trim().is_empty()
+    }
+
+    pub(super) fn valuation_is_valid(&self) -> bool {
+        if self.calculated_valuation.is_some() {
+            return true;
+        }
+        parse_euros(&self.valuation).is_some()
     }
 
     pub(super) fn save(&mut self, app: &mut TrackerApp) {
@@ -200,7 +211,16 @@ pub(super) fn merge_field<T: PartialEq>(
 pub(super) fn project_file_error(error: &io::Error) -> String {
     match error.kind() {
         io::ErrorKind::NotFound => "Fichier de projets introuvable à côté de l’exécutable. Restaurez-le avant de reprendre la saisie.".to_owned(),
-        io::ErrorKind::InvalidData => "Les données du fichier de projets sont invalides. Vérifiez le JSON ou restaurez projets.json.bak si nécessaire.".to_owned(),
+        io::ErrorKind::InvalidData => {
+            let msg = error.to_string();
+            // Si le message vient d'une validation métier, l'afficher tel quel.
+            // Sinon (JSON corrompu), afficher un message générique.
+            if msg.contains("dépasse la limite") || msg.contains("est invalide") {
+                msg
+            } else {
+                "Les données du fichier de projets sont invalides. Vérifiez le JSON ou restaurez projets.json.bak si nécessaire.".to_owned()
+            }
+        }
         io::ErrorKind::WouldBlock => "Le fichier de projets est momentanément occupé. Réessayez dans un instant.".to_owned(),
         _ => error.to_string(),
     }
@@ -213,7 +233,7 @@ pub(super) fn parse_euros(value: &str) -> Option<f64> {
         .replace(',', ".")
         .parse::<f64>()
         .ok()
-        .filter(|amount| amount.is_finite() && *amount >= 0.0)
+        .filter(|amount| amount.is_finite() && *amount >= 0.0 && *amount <= MAX_VALUATION)
 }
 
 impl TrackerApp {
@@ -273,12 +293,21 @@ impl TrackerApp {
                                 || (valuation_editable && valuation_response.lost_focus());
                         } else {
                             ui.add_space(8.0);
-                            ui.label(
-                                egui::RichText::new(
-                                    "Saisissez un nom et une valeur valide pour appliquer les changements.",
-                                )
-                                .color(EDIT_ERROR_COLOR),
-                            );
+                            if !project.name_is_valid() {
+                                ui.label(
+                                    egui::RichText::new("Le nom du projet ne peut pas être vide.")
+                                        .color(EDIT_ERROR_COLOR),
+                                );
+                            }
+                            if valuation_editable && !project.valuation_is_valid() {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "La valeur doit être entre 0 et {:.0} €.",
+                                        MAX_VALUATION
+                                    ))
+                                    .color(EDIT_ERROR_COLOR),
+                                );
+                            }
                         }
                         save_requested |= draw_editor_error(ui, project.save_error.as_deref());
                         ui.add_space(10.0);

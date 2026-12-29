@@ -154,6 +154,7 @@ impl TrackerApp {
     pub(super) fn save_live_options(&mut self) {
         let updated_settings = Settings {
             sort_descending: self.options_sort_descending,
+            refresh_seconds: self.options_refresh_seconds,
             ..self.settings.clone()
         };
         match self.save_settings(&updated_settings) {

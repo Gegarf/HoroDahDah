@@ -52,7 +52,7 @@ fn release_update(release: GitHubRelease) -> Result<Option<AvailableUpdate>, Str
     )
     .map_err(|error| format!("version publiée invalide : {error}"))?;
     let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
-        .expect("la version définie dans Cargo.toml doit être valide");
+        .map_err(|error| format!("version locale invalide : {error}"))?;
     if latest <= current {
         return Ok(None);
     }

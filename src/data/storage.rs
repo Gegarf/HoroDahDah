@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs::{self, TryLockError},
@@ -9,6 +10,18 @@ use super::{
     model::{Project, SubMission},
     paths::parent_dir,
 };
+
+const SCHEMA_VERSION: u32 = 1;
+
+// Limites raisonnables pour les compteurs d'heures et les montants.
+pub(crate) const MAX_HOURS: u32 = 200;
+pub(crate) const MAX_VALUATION: f64 = 100_000.0;
+
+#[derive(Serialize, Deserialize)]
+struct ProjectsFile {
+    version: u32,
+    projects: Vec<Project>,
+}
 
 // Conserve la première occurrence de chaque identifiant et répare les doublons ou les zéros.
 fn normalize_project_ids(projects: &mut [Project]) {
@@ -66,7 +79,19 @@ pub(crate) fn new_sub_mission_id(missions: &[SubMission]) -> Result<u64, String>
 }
 
 fn decode_projects(contents: &[u8]) -> io::Result<Vec<Project>> {
-    let mut projects = serde_json::from_slice::<Vec<Project>>(contents).map_err(json_error)?;
+    // Essaie d'abord le nouveau format avec versioning, puis l'ancien format (tableau simple).
+    let projects = if let Ok(file) = serde_json::from_slice::<ProjectsFile>(contents) {
+        if file.version > SCHEMA_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("version de schéma trop récente : {}", file.version),
+            ));
+        }
+        file.projects
+    } else {
+        serde_json::from_slice::<Vec<Project>>(contents).map_err(json_error)?
+    };
+    let mut projects = projects;
     normalize_project_ids(&mut projects);
     Ok(projects)
 }
@@ -93,19 +118,69 @@ fn lock_error(error: TryLockError) -> io::Error {
 }
 
 fn encode_projects(projects: &[Project]) -> io::Result<Vec<u8>> {
-    if projects.iter().any(|project| {
-        !project.valuation.is_finite()
-            || project
-                .sub_missions
-                .iter()
-                .any(|mission| !mission.valuation.is_finite())
-    }) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "un montant de projet ou de mission est invalide",
-        ));
+    for project in projects {
+        if !project.valuation.is_finite() || project.valuation < 0.0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "Le montant du projet « {} » est invalide.",
+                    project.name
+                ),
+            ));
+        }
+        if project.valuation > MAX_VALUATION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "Le montant du projet « {} » dépasse la limite de {:.0} €.",
+                    project.name, MAX_VALUATION
+                ),
+            ));
+        }
+        if project.hours > MAX_HOURS {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "Le nombre d'heures du projet « {} » dépasse la limite de {}.",
+                    project.name, MAX_HOURS
+                ),
+            ));
+        }
+        for mission in &project.sub_missions {
+            if !mission.valuation.is_finite() || mission.valuation < 0.0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "Le montant de la mission « {} » du projet « {} » est invalide.",
+                        mission.stage, project.name
+                    ),
+                ));
+            }
+            if mission.valuation > MAX_VALUATION {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "Le montant de la mission « {} » du projet « {} » dépasse la limite de {:.0} €.",
+                        mission.stage, project.name, MAX_VALUATION
+                    ),
+                ));
+            }
+            if mission.hours > MAX_HOURS {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "Le nombre d'heures de la mission « {} » du projet « {} » dépasse la limite de {}.",
+                        mission.stage, project.name, MAX_HOURS
+                    ),
+                ));
+            }
+        }
     }
-    let mut contents = serde_json::to_vec_pretty(projects).map_err(json_error)?;
+    let file = ProjectsFile {
+        version: SCHEMA_VERSION,
+        projects: projects.to_vec(),
+    };
+    let mut contents = serde_json::to_vec_pretty(&file).map_err(json_error)?;
     contents.push(b'\n');
     Ok(contents)
 }
@@ -526,5 +601,111 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert_eq!(fs::read(path).unwrap(), previous);
+    }
+
+    #[test]
+    fn projects_file_uses_versioned_schema() {
+        let (_dir, path) = setup_with_projects(&[default_project()]);
+        let contents = fs::read_to_string(&path).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&contents).unwrap();
+        assert_eq!(value["version"], SCHEMA_VERSION);
+        assert!(value["projects"].is_array());
+    }
+
+    #[test]
+    fn legacy_array_format_is_still_readable() {
+        let (_dir, path) = setup(br#"[{"id":1,"name":"Legacy","valuation":0,"hours":0}]"#);
+        let projects = read_projects(&path).unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].name, "Legacy");
+    }
+
+    #[test]
+    fn future_schema_version_is_rejected() {
+        let (_dir, path) = setup(br#"{"version":999,"projects":[]}"#);
+        let error = read_projects(&path).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("trop récente"));
+    }
+
+    #[test]
+    fn project_valuation_too_high_produces_clear_error() {
+        let (_dir, path) = setup_with_projects(&[default_project()]);
+        let error = update_projects(&path, |projects| {
+            projects[0].name = "Test".to_owned();
+            projects[0].valuation = MAX_VALUATION + 1.0;
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let msg = error.to_string();
+        assert!(msg.contains("Test"));
+        assert!(msg.contains("dépasse la limite"));
+        assert!(msg.contains("100000"));
+    }
+
+    #[test]
+    fn project_hours_too_high_produces_clear_error() {
+        let (_dir, path) = setup_with_projects(&[default_project()]);
+        let error = update_projects(&path, |projects| {
+            projects[0].name = "Test".to_owned();
+            projects[0].hours = MAX_HOURS + 1;
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let msg = error.to_string();
+        assert!(msg.contains("Test"));
+        assert!(msg.contains("heures"));
+        assert!(msg.contains("dépasse la limite"));
+        assert!(msg.contains(&MAX_HOURS.to_string()));
+    }
+
+    #[test]
+    fn mission_valuation_too_high_produces_clear_error() {
+        let (_dir, path) = setup_with_projects(&[Project {
+            id: 1,
+            name: "Projet".to_owned(),
+            sub_missions: vec![SubMission {
+                id: 1,
+                stage: "Esquisse".to_owned(),
+                ..SubMission::default()
+            }],
+            ..Project::default()
+        }]);
+        let error = update_projects(&path, |projects| {
+            projects[0].sub_missions[0].valuation = MAX_VALUATION + 1.0;
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let msg = error.to_string();
+        assert!(msg.contains("Esquisse"));
+        assert!(msg.contains("Projet"));
+        assert!(msg.contains("dépasse la limite"));
+    }
+
+    #[test]
+    fn mission_hours_too_high_produces_clear_error() {
+        let (_dir, path) = setup_with_projects(&[Project {
+            id: 1,
+            name: "Projet".to_owned(),
+            sub_missions: vec![SubMission {
+                id: 1,
+                stage: "Esquisse".to_owned(),
+                ..SubMission::default()
+            }],
+            ..Project::default()
+        }]);
+        let error = update_projects(&path, |projects| {
+            projects[0].sub_missions[0].hours = MAX_HOURS + 1;
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let msg = error.to_string();
+        assert!(msg.contains("Esquisse"));
+        assert!(msg.contains("heures"));
+        assert!(msg.contains("dépasse la limite"));
     }
 }

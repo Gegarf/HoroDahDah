@@ -703,10 +703,11 @@ fn mission_valuation_merge_uses_the_original_amount() {
 fn invalid_editor_message_is_drawn_on_consecutive_frames() {
     fn contains_error(shape: &egui::Shape) -> bool {
         match shape {
-            egui::Shape::Text(text) => text
-                .galley
-                .text()
-                .contains("Saisissez un nom et une valeur valide"),
+            egui::Shape::Text(text) => {
+                let t = text.galley.text();
+                t.contains("La valeur doit être entre")
+                    || t.contains("Le nom du projet ne peut pas être vide")
+            }
             egui::Shape::Vec(shapes) => shapes.iter().any(contains_error),
             _ => false,
         }

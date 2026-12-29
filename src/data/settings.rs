@@ -3,14 +3,14 @@ use std::{
     fs,
     io::{self, Write},
     path::Path,
-    time::Duration,
 };
 
 use super::paths::parent_dir;
 
-pub(crate) const PROJECT_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+pub(crate) const DEFAULT_REFRESH_SECONDS: u64 = 1;
+pub(crate) const MAX_REFRESH_SECONDS: u64 = 30;
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Settings {
     #[serde(default)]
     pub(crate) dark_mode: bool,
@@ -18,6 +18,31 @@ pub(crate) struct Settings {
     pub(crate) sort_descending: bool,
     #[serde(default)]
     pub(crate) maximized: bool,
+    #[serde(default = "default_refresh_seconds")]
+    pub(crate) refresh_seconds: u64,
+}
+
+fn default_refresh_seconds() -> u64 {
+    DEFAULT_REFRESH_SECONDS
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            dark_mode: false,
+            sort_descending: false,
+            maximized: false,
+            refresh_seconds: DEFAULT_REFRESH_SECONDS,
+        }
+    }
+}
+
+impl Settings {
+    pub(crate) fn normalize(&mut self) {
+        if self.refresh_seconds == 0 || self.refresh_seconds > MAX_REFRESH_SECONDS {
+            self.refresh_seconds = DEFAULT_REFRESH_SECONDS;
+        }
+    }
 }
 
 fn decode_settings(contents: &[u8]) -> Result<Settings, String> {
@@ -57,7 +82,10 @@ pub(crate) fn read_settings(
     });
     match contents {
         Ok(contents) => decode_settings(&contents)
-            .map(Some)
+            .map(|mut settings| {
+                settings.normalize();
+                Some(settings)
+            })
             .map_err(SettingsReadError::Decode),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(SettingsReadError::Io(error)),
@@ -65,18 +93,8 @@ pub(crate) fn read_settings(
 }
 
 pub(crate) fn write_settings_file(path: &Path, settings: &Settings) -> Result<(), String> {
-    // Les anciennes versions exigent ce champ dans options.json.
-    #[derive(Serialize)]
-    struct CompatibleSettings<'a> {
-        #[serde(flatten)]
-        settings: &'a Settings,
-        refresh_seconds: u64,
-    }
-    let contents = serde_json::to_vec_pretty(&CompatibleSettings {
-        settings,
-        refresh_seconds: PROJECT_REFRESH_INTERVAL.as_secs(),
-    })
-    .map_err(|error| error.to_string())?;
+    let contents = serde_json::to_vec_pretty(settings)
+        .map_err(|error| error.to_string())?;
     let parent = parent_dir(path);
     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     let mut next = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
@@ -102,17 +120,24 @@ mod tests {
     }
 
     #[test]
-    fn refresh_is_fixed_but_saved_options_remain_compatible() {
+    fn refresh_seconds_is_configurable_and_normalized() {
         let (_dir, path) = setup(br#"{"data_path":"projets.json","refresh_seconds":60,"dark_mode":true}"#);
         let settings = read_settings(&path, &path).unwrap().unwrap();
         assert!(settings.dark_mode);
-        assert_eq!(PROJECT_REFRESH_INTERVAL, Duration::from_secs(1));
+        assert_eq!(settings.refresh_seconds, DEFAULT_REFRESH_SECONDS);
 
         write_settings_file(&path, &settings).unwrap();
         let contents: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        assert_eq!(contents["refresh_seconds"], 1);
+        assert_eq!(contents["refresh_seconds"], DEFAULT_REFRESH_SECONDS);
         assert_eq!(contents["dark_mode"], true);
         assert!(contents.get("data_path").is_none());
+    }
+
+    #[test]
+    fn refresh_seconds_accepts_valid_values() {
+        let (_dir, path) = setup(br#"{"refresh_seconds":15}"#);
+        let settings = read_settings(&path, &path).unwrap().unwrap();
+        assert_eq!(settings.refresh_seconds, 15);
     }
 
     #[test]
@@ -125,5 +150,4 @@ mod tests {
         assert_eq!(serialized["maximized"], true);
         assert!(serialized.get("data_path").is_none());
     }
-
 }

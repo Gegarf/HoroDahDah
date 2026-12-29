@@ -237,7 +237,14 @@ pub(super) fn draw_project_list(
                             actions.notes_request = Some(EditProjectNotes::new(project));
                         }
                         if !has_sub_missions {
-                            let plus = icon_action_button_with_fill(ui, "Ajouter une heure", 34.0, ACCENT_COLOR);
+                            let plus = ui
+                                .add_enabled(
+                                    project.hours < crate::data::MAX_HOURS,
+                                    egui::Button::new("")
+                                        .min_size(egui::vec2(34.0, 34.0))
+                                        .fill(ACCENT_COLOR),
+                                )
+                                .on_hover_text("Ajouter une heure");
                             draw_plus_minus_icon(ui.painter(), plus.rect, true, egui::Color32::WHITE);
                             if plus.clicked() {
                                 actions.project_action = Some((project.id, None, 1));

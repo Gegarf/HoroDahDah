@@ -1,10 +1,10 @@
 use super::components::{
     ACCENT_COLOR, ThemePalette, draw_hourly_rate_value, draw_plus_minus_icon,
-    draw_trash_icon, icon_action_button, icon_action_button_with_fill, worked_hours_label,
+    draw_trash_icon, icon_action_button, worked_hours_label,
 };
 use super::editors::merge_field;
 use super::{TrackerApp, UiActions};
-use crate::data::Project;
+use crate::data::{Project, MAX_VALUATION};
 use eframe::egui;
 
 // Étapes disponibles lors de l'ajout d'une mission à un projet.
@@ -27,7 +27,7 @@ pub(super) struct MissionValuationDraft {
 impl TrackerApp {
     // Enregistre une seule fois le brouillon avec sa valeur d’origine.
     pub(super) fn save_mission_valuation_draft(&mut self, draft: MissionValuationDraft) {
-        let valuation = draft.valuation.max(0.0);
+        let valuation = draft.valuation.clamp(0.0, MAX_VALUATION);
         if valuation == draft.original_valuation {
             return;
         }
@@ -99,7 +99,7 @@ pub(super) fn draw_mission_panel(
                         let response = ui.add(
                             egui::DragValue::new(&mut valuation)
                                 .speed(1.0)
-                                .range(0.0..=f64::MAX)
+                                .range(0.0..=MAX_VALUATION)
                                 .suffix(" € "),
                         );
                         let valuation = valuation.max(0.0);
@@ -159,7 +159,14 @@ pub(super) fn draw_mission_panel(
                             if minus.clicked() {
                                 actions.project_action = Some((project.id, Some(mission.id), -1));
                             }
-                            let plus = icon_action_button_with_fill(ui, "Ajouter une heure", 30.0, ACCENT_COLOR);
+                            let plus = ui
+                                .add_enabled(
+                                    mission.hours < crate::data::MAX_HOURS,
+                                    egui::Button::new("")
+                                        .min_size(egui::vec2(30.0, 30.0))
+                                        .fill(ACCENT_COLOR),
+                                )
+                                .on_hover_text("Ajouter une heure");
                             draw_plus_minus_icon(
                                 ui.painter(),
                                 plus.rect,

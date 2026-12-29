@@ -160,6 +160,21 @@ impl TrackerApp {
                             save_live_options = true;
                         }
                     });
+                    ui.add_space(12.0);
+                    popup_section(ui, "ACTUALISATION");
+                    ui.horizontal(|ui| {
+                        ui.label("Fréquence (secondes) :");
+                        let response = ui.add(
+                            egui::Slider::new(
+                                &mut self.options_refresh_seconds,
+                                1..=crate::data::MAX_REFRESH_SECONDS,
+                            )
+                            .show_value(true),
+                        );
+                        if response.changed() {
+                            save_live_options = true;
+                        }
+                    });
                     if let Some((message, is_error)) = &self.options_message {
                         ui.add_space(12.0);
                         ui.label(egui::RichText::new(message).color(if *is_error {
