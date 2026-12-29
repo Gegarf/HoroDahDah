@@ -2,7 +2,7 @@
 
 [package]
 name = "HoroDahDah"
-version = "2.5.0"
+version = "2.5.1"
 edition = "2024"
 
 [[bin]]
@@ -20,10 +20,10 @@ tempfile = "3"
 getrandom = "0.4"
 
 [target.'cfg(windows)'.dependencies]
-ring = "0.17"
+sha2 = "0.10"
 
 [dev-dependencies]
-ring = "0.17"
+sha2 = "0.10"
 
 [profile.release]
 opt-level = 'z'        # Optimise pour la taille (ou '3' pour la vitesse maximale)

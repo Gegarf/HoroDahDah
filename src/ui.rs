@@ -18,7 +18,9 @@ use crate::data::{
     create_projects, data_file_path, new_sub_mission_id, read_projects, read_settings,
     settings_file_path, write_settings_file,
 };
-use crate::update::{AvailableUpdate, check_latest_release, download_and_install_update};
+use crate::update::{
+    AvailableUpdate, ReleaseAvailability, check_latest_release, download_and_install_update,
+};
 use eframe::egui;
 use std::{
     io,
@@ -79,7 +81,7 @@ struct TrackerApp {
     options_open: bool,
     options_message: Option<(String, bool)>,
     about_open: bool,
-    update_check_receiver: Option<Receiver<Result<Option<AvailableUpdate>, String>>>,
+    update_check_receiver: Option<Receiver<Result<ReleaseAvailability, String>>>,
     update_download_receiver: Option<Receiver<Result<(), String>>>,
     available_update: Option<AvailableUpdate>,
     update_status: Option<String>,
@@ -387,15 +389,22 @@ impl TrackerApp {
     fn poll_update_check(&mut self) {
         let result = self.update_check_receiver.as_ref().map(Receiver::try_recv);
         match result {
-            Some(Ok(Ok(Some(update)))) => {
+            Some(Ok(Ok(ReleaseAvailability::Available(update)))) => {
                 self.update_check_receiver = None;
                 self.available_update = Some(update);
                 self.update_status = None;
             }
-            Some(Ok(Ok(None))) => {
+            Some(Ok(Ok(ReleaseAvailability::UpToDate))) => {
                 self.update_check_receiver = None;
                 self.available_update = None;
                 self.update_status = Some("✓ HoroDahDah est à jour.".to_owned());
+            }
+            Some(Ok(Ok(ReleaseAvailability::Pending(version)))) => {
+                self.update_check_receiver = None;
+                self.available_update = None;
+                self.update_status = Some(format!(
+                    "Mise à jour pas encore disponible. Les fichiers de la version {version} sont en cours de publication."
+                ));
             }
             Some(Ok(Err(error))) => {
                 self.update_check_receiver = None;

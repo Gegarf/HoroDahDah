@@ -1,34 +1,34 @@
-use serde::Deserialize;
-#[cfg(windows)]
-use std::io;
 #[cfg(any(windows, test))]
-use std::io::Read;
+use std::io;
 use std::time::Duration;
 
-#[derive(Deserialize)]
+#[derive(serde::Deserialize)]
 struct GitHubRelease {
     tag_name: String,
     assets: Vec<GitHubReleaseAsset>,
 }
 
-#[derive(Deserialize)]
+#[derive(serde::Deserialize)]
 struct GitHubReleaseAsset {
     name: String,
+    state: String,
     browser_download_url: String,
-    digest: Option<String>,
 }
 
 #[derive(Clone)]
 pub(crate) struct AvailableUpdate {
     pub(crate) version: semver::Version,
-    #[cfg_attr(not(windows), allow(dead_code))]
     download_url: String,
-    #[cfg_attr(not(windows), allow(dead_code))]
-    sha256: String,
+    checksum_url: String,
 }
 
-// Compare la dernière version publiée sur GitHub à la version installée.
-pub(crate) fn check_latest_release() -> Result<Option<AvailableUpdate>, String> {
+pub(crate) enum ReleaseAvailability {
+    UpToDate,
+    Pending(semver::Version),
+    Available(AvailableUpdate),
+}
+
+pub(crate) fn check_latest_release() -> Result<ReleaseAvailability, String> {
     let release = reqwest::blocking::Client::builder()
         .user_agent(concat!("HoroDahDah/", env!("CARGO_PKG_VERSION")))
         .https_only(true)
@@ -40,127 +40,145 @@ pub(crate) fn check_latest_release() -> Result<Option<AvailableUpdate>, String> 
         .and_then(reqwest::blocking::Response::error_for_status)
         .and_then(|response| response.json::<GitHubRelease>())
         .map_err(|error| error.to_string())?;
-    release_update(release)
+
+    let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+        .expect("la version définie dans Cargo.toml doit être valide");
+    release_update(release, &current)
 }
 
-fn release_update(release: GitHubRelease) -> Result<Option<AvailableUpdate>, String> {
-    let latest = semver::Version::parse(
-        release
-            .tag_name
-            .strip_prefix('v')
-            .unwrap_or(&release.tag_name),
-    )
-    .map_err(|error| format!("version publiée invalide : {error}"))?;
-    let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
-        .map_err(|error| format!("version locale invalide : {error}"))?;
-    if latest <= current {
-        return Ok(None);
+fn release_update(
+    release: GitHubRelease,
+    current: &semver::Version,
+) -> Result<ReleaseAvailability, String> {
+    let latest = semver::Version::parse(release.tag_name.trim_start_matches('v'))
+        .map_err(|error| format!("version publiée invalide : {error}"))?;
+    if &latest <= current {
+        return Ok(ReleaseAvailability::UpToDate);
     }
-    let asset = release
-        .assets
-        .into_iter()
-        .find(|asset| asset.name == "HoroDahDah.exe")
-        .ok_or_else(|| {
-            "le fichier HoroDahDah.exe est absent de la dernière publication".to_owned()
-        })?;
-    let sha256 = asset
-        .digest
-        .as_deref()
-        .and_then(|value| value.strip_prefix("sha256:"))
-        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .ok_or_else(|| {
-            "l’empreinte SHA-256 de HoroDahDah.exe est absente ou invalide".to_owned()
-        })?;
-    Ok(Some(AvailableUpdate {
-        version: latest,
-        download_url: asset.browser_download_url,
-        sha256: sha256.to_owned(),
-    }))
+
+    let asset_url = |name| {
+        release
+            .assets
+            .iter()
+            .find(|asset| asset.name == name && asset.state == "uploaded")
+            .map(|asset| asset.browser_download_url.clone())
+    };
+    match (
+        asset_url("HoroDahDah.exe"),
+        asset_url("HoroDahDah.exe.sha256"),
+    ) {
+        (Some(download_url), Some(checksum_url)) => {
+            Ok(ReleaseAvailability::Available(AvailableUpdate {
+                version: latest,
+                download_url,
+                checksum_url,
+            }))
+        }
+        _ => Ok(ReleaseAvailability::Pending(latest)),
+    }
 }
 
 #[cfg(any(windows, test))]
-fn verify_executable(mut file: impl Read, expected: &str) -> Result<(), String> {
-    let mut signature = [0; 2];
-    file.read_exact(&mut signature)
-        .map_err(|error| error.to_string())?;
-    if signature != *b"MZ" {
-        return Err("le fichier téléchargé n’est pas un exécutable Windows valide".to_owned());
+fn parse_checksum(contents: &str) -> Result<&str, String> {
+    let checksum = contents.trim_start_matches('\u{feff}').trim();
+    if checksum.len() == 64 && checksum.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(checksum)
+    } else {
+        Err("le fichier d’empreinte SHA-256 est invalide".to_owned())
     }
-    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
-    hash.update(&signature);
-    let mut buffer = [0; 8192];
-    loop {
-        let count = file.read(&mut buffer).map_err(|error| error.to_string())?;
-        if count == 0 {
-            break;
-        }
-        hash.update(&buffer[..count]);
+}
+
+#[cfg(any(windows, test))]
+fn verify_checksum(mut file: impl io::Read, expected: &str) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+
+    let mut hasher = Sha256::new();
+    io::copy(&mut file, &mut hasher).map_err(|error| format!("lecture du fichier : {error}"))?;
+    if format!("{:x}", hasher.finalize()).eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err("l’empreinte SHA-256 du fichier téléchargé ne correspond pas".to_owned())
     }
-    let actual = hash.finish();
-    use std::fmt::Write as _;
-    let mut hex = String::with_capacity(64);
-    for byte in actual.as_ref() {
-        write!(hex, "{byte:02x}").expect("écriture en mémoire");
-    }
-    if !expected.eq_ignore_ascii_case(&hex) {
-        return Err("l’empreinte SHA-256 du fichier téléchargé ne correspond pas à celle publiée sur GitHub".to_owned());
-    }
-    Ok(())
 }
 
 // PowerShell 5.1 a besoin du BOM UTF-8 pour lire les accents (présent dans le fichier).
 #[cfg(any(windows, test))]
-const UPDATE_SCRIPT: &str = include_str!("../assets/update.ps1");
+const UPDATE_SCRIPT: &str = concat!("\u{feff}", include_str!("../assets/update.ps1"));
 
 // Télécharge et vérifie l’exécutable avant de planifier son remplacement.
 #[cfg(windows)]
 pub(crate) fn download_and_install_update(update: &AvailableUpdate) -> Result<(), String> {
-    use std::{
-        io::{Seek, Write},
-        os::windows::process::CommandExt,
-        process::Command,
-    };
+    use std::fs;
+    use std::io::{Read, Seek, SeekFrom};
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
 
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     let parent = executable
         .parent()
         .ok_or_else(|| "dossier de l’exécutable introuvable".to_owned())?;
-    let mut response = reqwest::blocking::Client::builder()
+    let write_error = |error| {
+        format!(
+            "Impossible d’écrire dans « {} » : {error}. Placez HoroDahDah dans un dossier où vous avez le droit d’écrire, puis relancez-le.",
+            parent.display(),
+        )
+    };
+    let staging = tempfile::Builder::new()
+        .prefix("HoroDahDah-update-")
+        .tempdir_in(parent)
+        .map_err(write_error)?;
+    let downloaded = staging.path().join("HoroDahDah.new.exe");
+    let updater = staging.path().join("install-update.ps1");
+    let ready = staging.path().join("ready");
+    let mut file = fs::File::create_new(&downloaded).map_err(write_error)?;
+
+    let client = reqwest::blocking::Client::builder()
         .user_agent(concat!("HoroDahDah/", env!("CARGO_PKG_VERSION")))
         .https_only(true)
         .timeout(Duration::from_secs(120))
         .build()
-        .map_err(|error| error.to_string())?
-        .get(&update.download_url)
-        .send()
-        .and_then(reqwest::blocking::Response::error_for_status)
         .map_err(|error| error.to_string())?;
+    let fetch = |url: &str| {
+        client
+            .get(url)
+            .send()
+            .and_then(reqwest::blocking::Response::error_for_status)
+    };
+    let mut checksum_contents = String::new();
+    let checksum_bytes = fetch(&update.checksum_url)
+        .map_err(|error| format!("téléchargement de l’empreinte SHA-256 : {error}"))?
+        .take(1025)
+        .read_to_string(&mut checksum_contents)
+        .map_err(|error| format!("lecture de l’empreinte SHA-256 : {error}"))?;
+    if checksum_bytes > 1024 {
+        return Err("le fichier d’empreinte SHA-256 est trop grand".to_owned());
+    }
+    let expected = parse_checksum(&checksum_contents)?;
 
-    let mut downloaded = tempfile::Builder::new()
-        .prefix("horodahdah-")
-        .suffix(".download")
-        .tempfile_in(parent)
-        .map_err(|error| error.to_string())?;
-    io::copy(&mut response, &mut downloaded).map_err(|error| error.to_string())?;
-    downloaded
-        .as_file()
-        .sync_all()
-        .map_err(|error| error.to_string())?;
-    downloaded.rewind().map_err(|error| error.to_string())?;
-    verify_executable(&mut downloaded, &update.sha256)?;
-    let mut downloaded = downloaded.into_temp_path();
+    let mut response = fetch(&update.download_url)
+        .map_err(|error| format!("téléchargement de HoroDahDah.exe : {error}"))?;
+    io::copy(&mut response, &mut file).map_err(|error| error.to_string())?;
+    file.sync_all().map_err(|error| error.to_string())?;
+    drop(file);
 
-    let mut updater = tempfile::Builder::new()
-        .prefix("horodahdah-")
-        .suffix(".ps1")
-        .tempfile_in(parent)
+    let mut file = fs::File::open(&downloaded).map_err(|error| error.to_string())?;
+    verify_checksum(&mut file, expected)?;
+    let mut signature = [0; 2];
+    file.seek(SeekFrom::Start(0))
+        .and_then(|_| file.read_exact(&mut signature))
         .map_err(|error| error.to_string())?;
-    updater
-        .write_all(UPDATE_SCRIPT.as_bytes())
-        .map_err(|error| error.to_string())?;
-    let mut updater = updater.into_temp_path();
+    if signature != *b"MZ" {
+        return Err("le fichier téléchargé n’est pas un exécutable Windows valide".to_owned());
+    }
+    drop(file);
 
-    Command::new("powershell.exe")
+    fs::write(&updater, UPDATE_SCRIPT.as_bytes()).map_err(write_error)?;
+    let powershell = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "dossier système Windows introuvable".to_owned())?
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let mut child = Command::new(powershell)
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -172,19 +190,55 @@ pub(crate) fn download_and_install_update(update: &AvailableUpdate) -> Result<()
         ])
         .arg(&updater)
         .arg(std::process::id().to_string())
-        .arg(&downloaded)
         .arg(&executable)
-        .arg(&update.sha256)
+        .arg(expected)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .creation_flags(0x08000000)
         .spawn()
-        .map_err(|error| error.to_string())?;
-    downloaded.disable_cleanup(true);
-    updater.disable_cleanup(true);
-    Ok(())
+        .map_err(|error| format!("démarrage du programme d’installation : {error}"))?;
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let startup = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let reason = fs::read_to_string(staging.path().join("startup-error.txt"))
+                    .unwrap_or_else(|_| format!("code de sortie : {status}"));
+                break Err(format!(
+                    "le programme d’installation n’a pas démarré : {reason}"
+                ));
+            }
+            Err(error) => {
+                break Err(format!(
+                    "surveillance du programme d’installation : {error}"
+                ));
+            }
+            Ok(None) => {}
+        }
+        if ready.is_file() {
+            break Ok(());
+        }
+        if Instant::now() >= deadline {
+            break Err(
+                "le programme d’installation n’a pas confirmé son démarrage à temps".to_owned(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    if startup.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    } else {
+        // Le script est responsable du dossier à partir du signal de démarrage.
+        let _ = staging.keep();
+    }
+    startup
 }
 
 #[cfg(not(windows))]
-pub(crate) fn download_and_install_update(_update: &AvailableUpdate) -> Result<(), String> {
+pub(crate) fn download_and_install_update(update: &AvailableUpdate) -> Result<(), String> {
+    let _ = (&update.download_url, &update.checksum_url);
     Err("l’installation automatique est disponible uniquement sous Windows".to_owned())
 }
 
@@ -192,42 +246,71 @@ pub(crate) fn download_and_install_update(_update: &AvailableUpdate) -> Result<(
 mod tests {
     use super::*;
 
-    const SHA256: &str = "41be9e5fd4b09e0072ec33f6418034d200bcf4702a5d4c395414d73b9527240c";
-
     #[test]
-    fn a_release_requires_a_valid_digest_for_the_windows_asset() {
-        for digest in [None, Some("sha256:123"), Some(&format!("sha512:{SHA256}"))] {
-            assert!(release_update(release(digest)).is_err());
-        }
-        let update = release_update(release(Some(&format!("sha256:{SHA256}"))))
-            .unwrap()
-            .unwrap();
-        assert_eq!(update.sha256, SHA256);
-        assert!(update.download_url.ends_with("/HoroDahDah.exe"));
-
-        let mut installed = release(None);
-        installed.tag_name = format!("v{}", env!("CARGO_PKG_VERSION"));
-        assert!(release_update(installed).unwrap().is_none());
+    fn checks_sha256_before_installing() -> Result<(), String> {
+        let expected =
+            parse_checksum("BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD\r\n")?;
+        verify_checksum(&b"abc"[..], expected)?;
+        assert!(verify_checksum(&b"changed"[..], expected).is_err());
+        assert!(parse_checksum("").is_err());
+        assert!(parse_checksum("incorrect").is_err());
+        Ok(())
     }
 
-    fn release(digest: Option<&str>) -> GitHubRelease {
-        let current = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
-        GitHubRelease {
-            tag_name: format!("v{}.0.0", current.major + 1),
-            assets: vec![GitHubReleaseAsset {
-                name: "HoroDahDah.exe".to_owned(),
-                browser_download_url: "https://example.com/HoroDahDah.exe".to_owned(),
-                digest: digest.map(str::to_owned),
-            }],
+    fn github_asset(name: &str, state: &str) -> GitHubReleaseAsset {
+        GitHubReleaseAsset {
+            name: name.to_owned(),
+            state: state.to_owned(),
+            browser_download_url: format!("https://example.test/{name}"),
         }
     }
 
     #[test]
-    fn executable_hash_covers_the_entire_download() {
-        assert!(verify_executable(b"MZexecutable de test".as_slice(), SHA256).is_ok());
-        assert!(verify_executable(b"MZexecutable de tesT".as_slice(), SHA256).is_err());
-        assert!(verify_executable(b"MZexecutable de test!".as_slice(), SHA256).is_err());
-        assert!(verify_executable(b"Texte".as_slice(), SHA256).is_err());
+    fn waits_for_both_published_update_assets() {
+        let current = semver::Version::new(2, 0, 0);
+        let latest = semver::Version::new(2, 0, 1);
+        for assets in [
+            vec![],
+            vec![github_asset("HoroDahDah.exe", "uploaded")],
+            vec![github_asset("HoroDahDah.exe.sha256", "uploaded")],
+            vec![
+                github_asset("HoroDahDah.exe", "uploaded"),
+                github_asset("HoroDahDah.exe.sha256", "starter"),
+            ],
+        ] {
+            let release = GitHubRelease {
+                tag_name: "v2.0.1".to_owned(),
+                assets,
+            };
+            assert!(matches!(
+                release_update(release, &current),
+                Ok(ReleaseAvailability::Pending(version)) if version == latest,
+            ));
+        }
+
+        let release = GitHubRelease {
+            tag_name: "v2.0.1".to_owned(),
+            assets: vec![
+                github_asset("HoroDahDah.exe", "uploaded"),
+                github_asset("HoroDahDah.exe.sha256", "uploaded"),
+            ],
+        };
+        assert!(matches!(
+            release_update(release, &current),
+            Ok(ReleaseAvailability::Available(update)) if update.version == latest,
+        ));
+    }
+
+    #[test]
+    fn does_not_report_incomplete_publication_for_an_existing_version() {
+        let release = GitHubRelease {
+            tag_name: "v2.0.0".to_owned(),
+            assets: vec![],
+        };
+        assert!(matches!(
+            release_update(release, &semver::Version::new(2, 0, 0)),
+            Ok(ReleaseAvailability::UpToDate),
+        ));
     }
 
     #[test]
@@ -240,8 +323,9 @@ mod tests {
                 .contains("mise à jour")
         );
         assert!(
-            UPDATE_SCRIPT.find("Get-FileHash").unwrap() < UPDATE_SCRIPT.find("Move-Item").unwrap()
+            UPDATE_SCRIPT.find("Get-FileHash").unwrap()
+                < UPDATE_SCRIPT.find("[IO.File]::Replace").unwrap()
         );
-        assert!(UPDATE_SCRIPT.contains("if (-not $preserveDownload)"));
+        assert!(UPDATE_SCRIPT.contains("if ($ready)"));
     }
 }
