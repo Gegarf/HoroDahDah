@@ -1365,7 +1365,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("projets.json");
         let project = named_project("Projet restauré");
-        create_projects(&path.with_extension("json.bak"), &[project.clone()]).unwrap();
+        create_projects(&path.with_extension("json.bak"), std::slice::from_ref(&project)).unwrap();
         fs::write(&path, b"JSON corrompu").unwrap();
         let mut app = test_app(&egui::Context::default(), dir.path());
 
@@ -1380,7 +1380,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("projets.json");
         let project = named_project("Projet absent restauré");
-        create_projects(&path.with_extension("json.bak"), &[project.clone()]).unwrap();
+        create_projects(&path.with_extension("json.bak"), std::slice::from_ref(&project)).unwrap();
         let mut app = test_app(&egui::Context::default(), dir.path());
 
         assert!(app.first_creation && app.restore_available && app.refresh_error.is_some());
@@ -1467,7 +1467,7 @@ mod tests {
             notes: "Note initiale".to_owned(),
             ..Project::default()
         };
-        let (_dir, mut app, path) = setup_app(&[project.clone()]);
+        let (_dir, mut app, path) = setup_app(std::slice::from_ref(&project));
         let mut editor = EditProjectNotes::new(&project);
         editor.notes = "Saisie conservée".to_owned();
         update_projects(&path, |_| {
@@ -1500,7 +1500,7 @@ mod tests {
             name: "  Projet  ".to_owned(),
             ..Project::default()
         };
-        let (_dir, mut app, path) = setup_app(&[project.clone()]);
+        let (_dir, mut app, path) = setup_app(std::slice::from_ref(&project));
         let mut editor = EditProject::new(&project);
         editor.name = "Projet".to_owned();
         editor.save(&mut app);
@@ -1511,7 +1511,7 @@ mod tests {
     #[test]
     fn deletion_requires_a_new_confirmation_after_the_project_changes() {
         let original = named_project("Projet");
-        let (_dir, mut app, path) = setup_app(&[original.clone()]);
+        let (_dir, mut app, path) = setup_app(std::slice::from_ref(&original));
         let changed = update_projects(&path, |p| {
             p[0].hours = 3;
             Ok(())
