@@ -1,7 +1,7 @@
 use crate::data::{
     PROJECT_REFRESH_INTERVAL, Project, ProjectOverview, Settings, SubMission, create_projects,
-    migrate_legacy_projects, new_project_id, read_projects, read_settings, settings_file_path,
-    update_projects, write_settings_file,
+    new_project_id, read_projects, read_settings, settings_file_path, update_projects,
+    write_settings_file,
 };
 use crate::update::{AvailableUpdate, check_latest_release, download_and_install_update};
 use eframe::egui;
@@ -275,40 +275,16 @@ impl TrackerApp {
         legacy_path: &Path,
         defaults: Settings,
     ) -> Self {
-        let (mut settings, mut message, new_install) =
-            match read_settings(&settings_path, legacy_path) {
-                Ok(Some(settings)) => (settings, None, false),
-                Ok(None) => (defaults, None, true),
-                Err(error) => (defaults, Some((error, true)), false),
-            };
+        let (settings, mut message, new_install) = match read_settings(&settings_path, legacy_path)
+        {
+            Ok(Some(settings)) => (settings, None, false),
+            Ok(None) => (defaults, None, true),
+            Err(error) => (defaults, Some((error, true)), false),
+        };
         let mut projects = Vec::new();
         let mut first_creation = false;
         let mut refresh_error = None;
-        if settings.data_path.to_ascii_lowercase().ends_with(".xml") {
-            match migrate_legacy_projects(Path::new(&settings.data_path)) {
-                Ok((path, loaded)) => {
-                    projects = loaded;
-                    settings.data_path = path.to_string_lossy().into_owned();
-                    if let Err(error) = write_settings_file(&settings_path, &settings) {
-                        message = Some((
-                            format!(
-                                "Projets migrés en JSON, mais impossible d’enregistrer le nouveau chemin : {error}"
-                            ),
-                            true,
-                        ));
-                    }
-                }
-                Err(error) => {
-                    message = Some((
-                        format!(
-                            "Migration des projets impossible : {}",
-                            project_file_error(&error)
-                        ),
-                        true,
-                    ));
-                }
-            }
-        } else if message.is_none() {
+        if message.is_none() {
             match read_projects(Path::new(&settings.data_path)) {
                 Ok(loaded) => {
                     projects = loaded;
@@ -655,25 +631,19 @@ impl TrackerApp {
         });
     }
 
-    // Valide le nouveau fichier, migre les anciens XML et sauvegarde les préférences.
+    // Valide le nouveau fichier et sauvegarde les préférences.
     fn apply_options(&mut self, create: bool) {
         self.options_create_available = false;
         let data_path = self.options_path.trim();
-        let is_legacy_xml = data_path.to_ascii_lowercase().ends_with(".xml");
-        if data_path.is_empty()
-            || (!is_legacy_xml && !data_path.to_ascii_lowercase().ends_with(".json"))
-        {
+        if data_path.is_empty() || !data_path.to_ascii_lowercase().ends_with(".json") {
             self.options_message = Some((
-                "Indiquez le chemin complet d’un fichier qui se termine par .json ou .xml."
-                    .to_owned(),
+                "Indiquez le chemin complet d’un fichier qui se termine par .json.".to_owned(),
                 true,
             ));
             return;
         }
         let requested_path = PathBuf::from(data_path);
-        let loaded = if is_legacy_xml {
-            migrate_legacy_projects(&requested_path)
-        } else if create {
+        let loaded = if create {
             create_projects(&requested_path, &self.projects)
                 .map(|()| (requested_path, self.projects.clone()))
         } else {
@@ -682,7 +652,7 @@ impl TrackerApp {
         let (path, new_projects) = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
-                let missing_json = !is_legacy_xml && error.kind() == io::ErrorKind::NotFound;
+                let missing_json = error.kind() == io::ErrorKind::NotFound;
                 self.options_create_available = missing_json;
                 self.options_message = Some((project_file_error(&error), true));
                 return;

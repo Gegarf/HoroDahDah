@@ -30,7 +30,6 @@ Dans **Options**, renseignez le même chemin SMB sur tous les postes, par exempl
 - **Projets** · Saisissez un nom et une valeur, puis cliquez sur **Ajouter**. Cliquez sur un projet pour afficher ses missions. Les boutons d’heures agissent à l’échelle du projet ou de ses missions, selon sa configuration.
 - **Taux horaire** · Le taux tient compte des montants des projets ou missions qui ont des heures saisies. La valeur totale affichée comprend aussi les montants sans heures.
 - **Partage** · L’actualisation automatique se fait toutes les secondes. Si un fichier partagé disparaît, vérifiez l’accès au NAS ou restaurez le fichier avant de reprendre la saisie.
-- **Migration XML** · L’ouverture d’un ancien fichier XML crée un JSON voisin et conserve le XML source. Si le JSON existe déjà, l’application l’ouvre directement.
 - **Options locales** · Le thème, le tri, la fréquence d’actualisation et l’état maximisé sont enregistrés dans `%APPDATA%\SuiviStudio\options.json`. Une version illisible remplacée est conservée à côté, dans un fichier `options.json.*.bak`.
 - **Mises à jour** · Ouvrez **À propos** pour installer une version disponible. L’application compare l’empreinte SHA‑256 de l’exécutable téléchargé à celle publiée par GitHub avant l’installation.
 

@@ -12,7 +12,6 @@ path = "src/main.rs"
 [dependencies]
 eframe = { version = "0.29", features = ["default_fonts", "glow"] }
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
-quick-xml = { version = "0.37", features = ["serialize"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }

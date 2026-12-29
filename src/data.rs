@@ -47,40 +47,6 @@ impl ProjectTotals {
     }
 }
 
-// Structures de compatibilité pour lire les fichiers XML des anciennes versions.
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename = "projets")]
-struct LegacyProjectStore {
-    #[serde(rename = "projet", default)]
-    projects: Vec<LegacyProject>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct LegacyProject {
-    #[serde(default)]
-    id: u64,
-    #[serde(rename = "nom")]
-    name: String,
-    #[serde(rename = "valorisation")]
-    valuation: f64,
-    #[serde(rename = "heures")]
-    hours: u32,
-    #[serde(default)]
-    notes: String,
-    #[serde(default, rename = "sous_missions")]
-    sub_missions: Vec<LegacySubMission>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct LegacySubMission {
-    #[serde(rename = "etape")]
-    stage: String,
-    #[serde(default, rename = "valorisation")]
-    valuation: f64,
-    #[serde(default, rename = "heures")]
-    hours: u32,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Settings {
     pub(crate) data_path: String,
@@ -280,34 +246,6 @@ pub(crate) fn settings_file_path() -> PathBuf {
         .join("options.json")
 }
 
-// Décode l'ancien format XML et attribue un identifiant aux projets qui en sont dépourvus.
-fn parse_xml(contents: &str) -> io::Result<Vec<Project>> {
-    let store: LegacyProjectStore = quick_xml::de::from_str(contents)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    let mut projects: Vec<_> = store
-        .projects
-        .into_iter()
-        .map(|project| Project {
-            id: project.id,
-            name: project.name,
-            valuation: project.valuation,
-            hours: project.hours,
-            notes: project.notes,
-            sub_missions: project
-                .sub_missions
-                .into_iter()
-                .map(|mission| SubMission {
-                    stage: mission.stage,
-                    valuation: mission.valuation,
-                    hours: mission.hours,
-                })
-                .collect(),
-        })
-        .collect();
-    normalize_project_ids(&mut projects);
-    Ok(projects)
-}
-
 // Conserve la première occurrence de chaque identifiant et répare les doublons ou les zéros.
 fn normalize_project_ids(projects: &mut [Project]) {
     let mut used = HashSet::with_capacity(projects.len());
@@ -334,20 +272,12 @@ fn decode_projects(contents: &[u8]) -> io::Result<Vec<Project>> {
     Ok(projects)
 }
 
-fn is_xml(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("xml"))
-}
-
 fn json_error(error: serde_json::Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
-// Lit et décode le fichier JSON ou l'ancien format XML.
+// Lit et décode le fichier JSON.
 pub(crate) fn read_projects(path: &Path) -> io::Result<Vec<Project>> {
-    if is_xml(path) {
-        return parse_xml(&fs::read_to_string(path)?);
-    }
     let mut file = fs::File::open(path)?;
     file.try_lock_shared().map_err(lock_error)?;
     let mut contents = Vec::new();
@@ -393,32 +323,6 @@ pub(crate) fn create_projects(path: &Path, projects: &[Project]) -> io::Result<(
     Ok(())
 }
 
-// Convertit un ancien XML vers son fichier JSON voisin sans écraser un JSON existant.
-pub(crate) fn migrate_legacy_projects(path: &Path) -> io::Result<(PathBuf, Vec<Project>)> {
-    if !is_xml(path) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "le fichier source doit avoir l’extension .xml",
-        ));
-    }
-    let json_path = path.with_extension("json");
-    let projects = match read_projects(&json_path) {
-        Ok(projects) => projects,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let projects = read_projects(path)?;
-            match create_projects(&json_path, &projects) {
-                Ok(()) => projects,
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    read_projects(&json_path)?
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        Err(error) => return Err(error),
-    };
-    Ok((json_path, projects))
-}
-
 // Évite de réutiliser l'identifiant d'un projet supprimé, même si sa fiche est encore ouverte ailleurs.
 pub(crate) fn new_project_id(projects: &[Project]) -> Result<u64, String> {
     // Réserve une marge sous 2^53 pour les versions qui ajoutent encore 1 à l'identifiant maximal.
@@ -462,12 +366,6 @@ pub(crate) fn update_projects(
     path: &Path,
     update: impl FnOnce(&mut Vec<Project>) -> Result<(), String>,
 ) -> io::Result<Vec<Project>> {
-    if is_xml(path) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "le fichier XML doit être migré avant toute modification",
-        ));
-    }
     let mut options = fs::OpenOptions::new();
     options.read(true).write(true);
     #[cfg(windows)]
@@ -670,9 +568,6 @@ mod tests {
         let saved = read_projects(&json).unwrap();
         assert_eq!(saved[1].hours, 0);
         assert_eq!(saved[2].hours, 2);
-
-        let xml = parse_xml("<projets><projet><nom>Sans identifiant</nom><valorisation>0</valorisation><heures>0</heures></projet><projet><id>1</id><nom>Avec identifiant</nom><valorisation>0</valorisation><heures>0</heures></projet></projets>").unwrap();
-        assert_eq!([xml[0].id, xml[1].id], [2, 1]);
     }
 
     #[test]
@@ -684,19 +579,6 @@ mod tests {
         settings.maximized = true;
         let serialized = serde_json::to_value(settings).unwrap();
         assert_eq!(serialized["maximized"], true);
-    }
-
-    #[test]
-    // Vérifie que les projets XML historiques et leurs sous-missions restent lisibles.
-    fn legacy_xml_projects_remain_compatible_without_sub_mission_descriptions() {
-        let projects = parse_xml(
-            "<projets><projet><id>1</id><nom>Projet</nom><valorisation>100</valorisation><heures>2</heures><sous_missions><etape>Esquisse</etape><description>À ignorer</description><valorisation>50</valorisation><heures>1</heures></sous_missions></projet></projets>",
-        )
-        .unwrap();
-
-        assert_eq!(projects[0].notes, "");
-        assert_eq!(projects[0].sub_missions[0].stage, "Esquisse");
-        assert_eq!(projects[0].sub_missions[0].valuation, 50.0);
     }
 
     #[test]
@@ -730,48 +612,6 @@ mod tests {
 
         assert_eq!(decoded, projects);
         assert!(!contents.contains("description"));
-    }
-
-    #[test]
-    // Vérifie que le XML actif est converti en JSON et que le XML reste intact.
-    fn legacy_xml_migrates_to_a_json_sibling() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let base = std::env::temp_dir().join(format!(
-            "horodahdah-migration-{}-{}",
-            std::process::id(),
-            unique
-        ));
-        fs::create_dir_all(&base).unwrap();
-        let xml_path = base.join("projets.xml");
-        let json_path = base.join("projets.json");
-        fs::write(
-            &xml_path,
-            "<projets><projet><nom>Projet</nom><valorisation>100</valorisation><heures>2</heures></projet></projets>",
-        )
-        .unwrap();
-
-        let (migrated_path, projects) = migrate_legacy_projects(&xml_path).unwrap();
-        assert_eq!(migrated_path, json_path);
-        assert_eq!(projects[0].id, 1);
-        assert!(
-            fs::read_to_string(&xml_path)
-                .unwrap()
-                .starts_with("<projets>")
-        );
-        assert_eq!(read_projects(&json_path).unwrap(), projects);
-
-        fs::write(
-            &xml_path,
-            "<projets><projet><nom>Autre projet</nom><valorisation>200</valorisation><heures>4</heures></projet></projets>",
-        )
-        .unwrap();
-        let (_, existing_projects) = migrate_legacy_projects(&xml_path).unwrap();
-        assert_eq!(existing_projects, projects);
-
-        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
@@ -938,16 +778,5 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert_eq!(fs::read(path).unwrap(), previous);
-    }
-
-    #[test]
-    fn missing_xml_source_does_not_create_an_empty_json() {
-        let dir = tempfile::tempdir().unwrap();
-        let xml = dir.path().join("projets.xml");
-        assert_eq!(
-            migrate_legacy_projects(&xml).unwrap_err().kind(),
-            io::ErrorKind::NotFound
-        );
-        assert!(!xml.with_extension("json").exists());
     }
 }
