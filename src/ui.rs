@@ -4,11 +4,10 @@ mod projects;
 
 use components::{
     ACCENT_COLOR, SUB_MISSION_STAGES, ThemePalette, WINDOW_RESTORE_TIMEOUT, apply_visuals,
-    draw_about_icon, draw_app_icon, draw_comment_icon, draw_edit_icon, draw_editor_error,
-    draw_gear_icon, draw_hourly_rate_value, draw_plus_minus_icon, draw_project_hourly_rate,
-    draw_theme_icon, draw_trash_icon, format_number, format_rate, icon_action_button,
-    install_calibri_font, is_below_hourly_rate, make_window_icon, popup_frame, popup_heading,
-    popup_section, summary_card, worked_hours_label,
+    draw_about_icon, draw_app_icon, draw_comment_icon, draw_edit_icon, draw_gear_icon,
+    draw_hourly_rate_value, draw_plus_minus_icon, draw_project_hourly_rate, draw_theme_icon,
+    draw_trash_icon, format_number, format_rate, icon_action_button, install_calibri_font,
+    is_below_hourly_rate, make_window_icon, popup_frame, summary_card, worked_hours_label,
 };
 
 use projects::{EditProject, EditProjectNotes, merge_field, parse_euros, project_file_error};

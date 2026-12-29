@@ -1,3 +1,4 @@
+use super::components::{draw_editor_error, popup_heading, popup_section};
 use super::*;
 
 impl TrackerApp {
