@@ -494,6 +494,12 @@ pub(crate) fn update_projects(
     let mut projects = decode_projects(&previous)?;
     update(&mut projects).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     let contents = encode_projects(&projects)?;
+    if previous != contents {
+        let backup_path = path.with_extension("json.bak");
+        let mut backup = fs::File::create(backup_path)?;
+        backup.write_all(&previous)?;
+        backup.sync_all()?;
+    }
     let mut max_written_len = previous.len();
     write_with_rollback(&previous, &contents, |bytes| {
         file.rewind()?;
@@ -504,6 +510,7 @@ pub(crate) fn update_projects(
         if truncate {
             file.set_len(bytes.len() as u64)?;
         }
+        file.sync_all()?;
         Ok(())
     })?;
     Ok(projects)
@@ -845,6 +852,30 @@ mod tests {
         })
         .unwrap();
         assert_eq!(read_projects(&path).unwrap()[0].hours, 2);
+    }
+
+    #[test]
+    fn update_projects_keeps_a_backup_of_the_previous_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("projets.json");
+        create_projects(
+            &path,
+            &[Project {
+                id: 1,
+                ..Project::default()
+            }],
+        )
+        .unwrap();
+        let previous = fs::read(&path).unwrap();
+
+        update_projects(&path, |projects| {
+            projects[0].hours = 1;
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(fs::read(path.with_extension("json.bak")).unwrap(), previous);
+        assert_eq!(read_projects(&path).unwrap()[0].hours, 1);
     }
 
     #[test]

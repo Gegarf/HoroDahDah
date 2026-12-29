@@ -3,9 +3,8 @@ name: CI et publication Windows
 on:
   push:
     branches: [main]
+    tags: ['*']
   pull_request:
-  release:
-    types: [published]
 
 permissions:
   contents: read
@@ -21,9 +20,9 @@ jobs:
           components: clippy
 
       - name: Vérifier la version publiée
-        if: github.event_name == 'release'
+        if: startsWith(github.ref, 'refs/tags/')
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -38,7 +37,7 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
 
   publier:
-    if: github.event_name == 'release'
+    if: startsWith(github.ref, 'refs/tags/')
     needs: verifier
     runs-on: windows-latest
     permissions:
@@ -53,11 +52,17 @@ jobs:
       - name: Compiler le binaire Windows
         run: cargo build --locked --release --target x86_64-pc-windows-msvc
 
-      - name: Publier le binaire dans la release
+      - name: Uploader le binaire dans une release draft
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.event.release.tag_name }}
+          tag_name: ${{ github.ref_name }}
           files: target/x86_64-pc-windows-msvc/release/HoroDahDah.exe
           fail_on_unmatched_files: true
           generate_release_notes: true
           overwrite_files: true
+          draft: true
+
+      - name: Publier la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${{ github.ref_name }}" --draft=false

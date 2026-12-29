@@ -44,7 +44,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo build --locked --release
 ```
 
-La CI publie l’exécutable Windows lorsque le tag de la release correspond à la version de `Cargo.toml`, par exemple `v2.3.2`, et que les vérifications passent.
+La CI publie l’exécutable Windows lorsque le tag de la release correspond à la version de `Cargo.toml`, par exemple `v2.4.0`, et que les vérifications passent.
 
 [Versions publiées](https://github.com/Gegarf/HoroDahDah/releases)
 
