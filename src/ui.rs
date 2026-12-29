@@ -1,18 +1,20 @@
 mod components;
 mod dialogs;
 mod editors;
+mod missions;
 
 use components::{
     ACCENT_COLOR, DANGER_COLOR, ERROR_COLOR, LIGHT_MUTED_COLOR, MUTED_COLOR,
     SUB_MISSION_STAGES, SUCCESS_CHECK_COLOR, SUCCESS_COLOR, ThemePalette, WINDOW_RESTORE_TIMEOUT,
     apply_visuals, draw_about_icon, draw_app_icon, draw_comment_icon, draw_edit_icon,
-    draw_gear_icon, draw_hourly_rate_value, draw_plus_minus_icon, draw_project_hourly_rate,
+    draw_gear_icon, draw_plus_minus_icon, draw_project_hourly_rate,
     draw_theme_icon, draw_trash_icon, format_number, format_rate, icon_action_button,
     icon_action_button_with_fill, install_calibri_font, is_below_hourly_rate, make_window_icon,
     popup_frame, summary_card, worked_hours_label,
 };
 
-use editors::{EditProject, EditProjectNotes, merge_field, parse_euros, project_file_error};
+use editors::{EditProject, EditProjectNotes, parse_euros, project_file_error};
+use missions::MissionValuationDraft;
 
 use crate::data::{
     PROJECT_REFRESH_INTERVAL, Project, ProjectOverview, Settings, SubMission, can_restore_projects,
@@ -29,12 +31,25 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Montant en cours de saisie pour une mission, avec sa valeur de référence.
-struct MissionValuationDraft {
-    project_id: u64,
-    mission_id: u64,
-    original_valuation: f64,
-    valuation: f64,
+#[derive(Default)]
+pub(super) struct UiActions {
+    add_requested: bool,
+    restore_requested: bool,
+    project_action: Option<(u64, Option<u64>, i32)>,
+    project_click: Option<u64>,
+    mission_valuation_draft: Option<MissionValuationDraft>,
+    mission_valuation_draft_active: bool,
+    finished_mission_valuation_drafts: Vec<MissionValuationDraft>,
+    add_sub_mission: Option<(u64, String)>,
+    remove_sub_mission: Option<(u64, SubMission)>,
+    delete_request: Option<Project>,
+    edit_request: Option<EditProject>,
+    notes_request: Option<EditProjectNotes>,
+    hovered_project: Option<u64>,
+    open_options: bool,
+    open_about: bool,
+    toggle_dark_mode: bool,
+    expanded_project_areas: Option<(egui::Rect, egui::Rect)>,
 }
 
 // Etat complet de l'interface et des préférences de l'application.
@@ -381,28 +396,6 @@ impl TrackerApp {
         }
     }
 
-    // Enregistre une seule fois le brouillon avec sa valeur d’origine.
-    fn save_mission_valuation_draft(&mut self, draft: MissionValuationDraft) {
-        let valuation = draft.valuation.max(0.0);
-        if valuation == draft.original_valuation {
-            return;
-        }
-        self.update_project(draft.project_id, move |project| {
-            let mission = project
-                .sub_missions
-                .iter_mut()
-                .find(|mission| mission.id == draft.mission_id)
-                .ok_or_else(|| "Cette mission n’existe plus dans le fichier de projets.".to_owned())?;
-            merge_field(
-                &mut mission.valuation,
-                &draft.original_valuation,
-                valuation,
-                "La valorisation de la mission",
-            )?;
-            Ok(())
-        });
-    }
-
     fn modify_project(
         &mut self,
         id: u64,
@@ -641,23 +634,10 @@ impl TrackerApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        let mut add_requested = false;
-        let mut restore_requested = false;
-        let mut project_action: Option<(u64, Option<u64>, i32)> = None;
-        let mut project_click: Option<u64> = None;
-        let mut mission_valuation_draft = self.mission_valuation_draft.take();
-        let mut mission_valuation_draft_active = false;
-        let mut finished_mission_valuation_drafts = Vec::new();
-        let mut add_sub_mission: Option<(u64, String)> = None;
-        let mut remove_sub_mission = None;
-        let mut delete_request = None;
-        let mut edit_request: Option<EditProject> = None;
-        let mut notes_request: Option<EditProjectNotes> = None;
-        let mut hovered_project = None;
-        let mut open_options = false;
-        let mut open_about = false;
-        let mut toggle_dark_mode = false;
-        let mut expanded_project_areas = None;
+        let mut actions = UiActions {
+            mission_valuation_draft: self.mission_valuation_draft.take(),
+            ..UiActions::default()
+        };
 
         egui::CentralPanel::default()
             .frame(
@@ -710,7 +690,7 @@ impl TrackerApp {
                                 let about = icon_action_button_with_fill(ui, "À propos de", 38.0, about_fill);
                                 draw_about_icon(ui.painter(), about.rect, icon_color);
                                 if about.clicked() {
-                                    open_about = true;
+                                    actions.open_about = true;
                                 }
                                 let theme_tooltip = if theme.dark_mode {
                                     "Passer en mode clair"
@@ -726,12 +706,12 @@ impl TrackerApp {
                                     control,
                                 );
                                 if theme_button.clicked() {
-                                    toggle_dark_mode = true;
+                                    actions.toggle_dark_mode = true;
                                 }
                                 let options = icon_action_button_with_fill(ui, "Options", 38.0, control);
                                 draw_gear_icon(ui.painter(), options.rect, icon_color, control);
                                 if options.clicked() {
-                                    open_options = true;
+                                    actions.open_options = true;
                                 }
                             },
                         );
@@ -749,7 +729,7 @@ impl TrackerApp {
             });
             ui.add_space(15.0);
 
-            add_requested = Self::draw_add_project(ui, theme, &mut self.new_name, &mut self.new_valuation);
+            actions.add_requested = Self::draw_add_project(ui, theme, &mut self.new_name, &mut self.new_valuation);
 
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -822,7 +802,7 @@ impl TrackerApp {
                             );
                             let title_is_pointed = project_title.hovered();
                             if title_is_pointed {
-                                hovered_project = Some(project.id);
+                                actions.hovered_project = Some(project.id);
                             }
 
                             let arrow_center = arrow_rect.center();
@@ -858,7 +838,7 @@ impl TrackerApp {
 
                                 project_title.clone().on_hover_text("Cliquer pour afficher/masquer les Missions");
                                 if project_title.clicked() {
-                                    project_click = Some(project.id);
+                                    actions.project_click = Some(project.id);
                                 }
                                 ui.horizontal(|ui| {
                                     ui.allocate_exact_size(
@@ -892,7 +872,7 @@ impl TrackerApp {
                                 let delete = icon_action_button(ui, "Supprimer le projet", 34.0);
                                 draw_trash_icon(ui.painter(), delete.rect, ui.visuals().error_fg_color);
                                 if delete.clicked() {
-                                    delete_request = Some(project.clone());
+                                    actions.delete_request = Some(project.clone());
                                 }
                                 let edit = icon_action_button(ui, "Modifier le projet", 34.0);
                                 draw_edit_icon(
@@ -902,7 +882,7 @@ impl TrackerApp {
                                     ui.visuals().widgets.inactive.bg_fill,
                                 );
                                 if edit.clicked() {
-                                    edit_request = Some(EditProject::new(project));
+                                    actions.edit_request = Some(EditProject::new(project));
                                 }
                                 let has_comments = !project.notes.trim().is_empty();
                                 let notes_tooltip = if has_comments {
@@ -926,13 +906,13 @@ impl TrackerApp {
                                     },
                                 );
                                 if notes.clicked() {
-                                    notes_request = Some(EditProjectNotes::new(project));
+                                    actions.notes_request = Some(EditProjectNotes::new(project));
                                 }
                                 if !has_sub_missions {
                                     let plus = icon_action_button_with_fill(ui, "Ajouter une heure", 34.0, ACCENT_COLOR);
                                     draw_plus_minus_icon(ui.painter(), plus.rect, true, egui::Color32::WHITE);
                                     if plus.clicked() {
-                                        project_action = Some((project.id, None, 1));
+                                        actions.project_action = Some((project.id, None, 1));
                                     }
                                     let minus = ui
                                         .add_enabled(
@@ -948,176 +928,23 @@ impl TrackerApp {
                                         theme.foreground,
                                     );
                                     if minus.clicked() {
-                                        project_action = Some((project.id, None, -1));
+                                        actions.project_action = Some((project.id, None, -1));
                                     }
                                 }
                             });
                         });
                     });
                     if self.expanded_project == Some(project.id) {
-                        let panel_width = ui.available_width().min(880.0);
-                        let panel_height = 104.0 + project.sub_missions.len() as f32 * 46.0;
-                        let mission_panel = ui.allocate_ui(egui::vec2(panel_width, panel_height), |ui| {
-                            egui::Frame::group(ui.style())
-                                .fill(theme.surface_fill)
-                                .inner_margin(egui::Margin::same(8.0))
-                                .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-                                ui.label(egui::RichText::new("MISSIONS").size(10.0).strong().color(ACCENT_COLOR));
-                                if project.sub_missions.is_empty() {
-                                    ui.label("Aucune mission. Vous pouvez en ajouter ci-dessous.");
-                                }
-
-                                egui::Grid::new(("mission-grid", project.id))
-                                    .num_columns(5)
-                                    .spacing([8.0, 4.0])
-                                    .show(ui, |ui| {
-                                        for mission in &project.sub_missions {
-                                            ui.allocate_ui(egui::vec2(80.0, ui.spacing().interact_size.y), |ui| {
-                                                ui.set_min_width(80.0);
-                                                ui.set_max_width(80.0);
-                                                ui.label(egui::RichText::new(&mission.stage).strong());
-                                            });
-
-                                            // Pendant la saisie, le brouillon devient la source du champ.
-                                            let original_valuation = mission.valuation;
-                                            let draft_is_current = mission_valuation_draft
-                                                .as_ref()
-                                                .is_some_and(|draft| {
-                                                    draft.project_id == project.id
-                                                        && draft.mission_id == mission.id
-                                                });
-                                            let mut valuation = if draft_is_current {
-                                                mission_valuation_draft
-                                                    .as_ref()
-                                                    .expect("le brouillon est présent")
-                                                    .valuation
-                                            } else {
-                                                original_valuation
-                                            };
-                                            let response = ui.add(
-                                                egui::DragValue::new(&mut valuation)
-                                                    .speed(1.0)
-                                                    .range(0.0..=f64::MAX)
-                                                    .suffix(" € "),
-                                            );
-                                            let valuation = valuation.max(0.0);
-                                            let field_active = response.has_focus()
-                                                || response.dragged()
-                                                || response.clicked();
-                                            if draft_is_current {
-                                                if let Some(draft) = &mut mission_valuation_draft {
-                                                    draft.valuation = valuation;
-                                                }
-                                                mission_valuation_draft_active |= field_active;
-                                            } else if field_active
-                                                || (mission_valuation_draft.is_none()
-                                                    && (response.changed()
-                                                        || response.drag_stopped()))
-                                            {
-                                                if let Some(previous) = mission_valuation_draft.take() {
-                                                    finished_mission_valuation_drafts.push(previous);
-                                                }
-                                                mission_valuation_draft = Some(MissionValuationDraft {
-                                                    project_id: project.id,
-                                                    mission_id: mission.id,
-                                                    original_valuation,
-                                                    valuation,
-                                                });
-                                                mission_valuation_draft_active = field_active;
-                                            }
-
-                                            ui.allocate_ui(egui::vec2(120.0, ui.spacing().interact_size.y), |ui| {
-                                                ui.set_min_width(120.0);
-                                                ui.set_max_width(120.0);
-                                                ui.label(worked_hours_label(u64::from(mission.hours)));
-                                            });
-
-                                            let mission_rate = (mission.hours > 0)
-                                                .then(|| mission.valuation / f64::from(mission.hours));
-
-                                            ui.scope(|ui| {
-                                                ui.set_width(115.0);
-                                                draw_hourly_rate_value(ui, mission_rate, theme);
-                                            });
-
-                                            ui.horizontal(|ui| {
-                                                let minus = ui
-                                                    .add_enabled(
-                                                        mission.hours > 0,
-                                                        egui::Button::new("")
-                                                            .min_size(egui::vec2(30.0, 30.0)),
-                                                    )
-                                                    .on_hover_text("Retirer une heure");
-                                                draw_plus_minus_icon(
-                                                    ui.painter(),
-                                                    minus.rect,
-                                                    false,
-                                                    theme.foreground,
-                                                );
-                                                if minus.clicked() {
-                                                    project_action = Some((project.id, Some(mission.id), -1));
-                                                }
-                                                let plus = icon_action_button_with_fill(ui, "Ajouter une heure", 30.0, ACCENT_COLOR);
-                                                draw_plus_minus_icon(
-                                                    ui.painter(),
-                                                    plus.rect,
-                                                    true,
-                                                    egui::Color32::WHITE,
-                                                );
-                                                if plus.clicked() {
-                                                    project_action = Some((project.id, Some(mission.id), 1));
-                                                }
-                                                let remove = icon_action_button(ui, "Retirer la mission", 30.0);
-                                                draw_trash_icon(
-                                                    ui.painter(),
-                                                    remove.rect,
-                                                    ui.visuals().error_fg_color,
-                                                );
-                                                if remove.clicked() {
-                                                    remove_sub_mission = Some((project.id, mission.clone()));
-                                                }
-                                            });
-
-                                            ui.end_row(); // Fin de la ligne (5 éléments au total)
-                                        }
-                                    });
-
-                                let available_stages: Vec<_> = SUB_MISSION_STAGES
-                                    .iter()
-                                    .filter(|stage| {
-                                        !project
-                                            .sub_missions
-                                            .iter()
-                                            .any(|mission| mission.stage == **stage)
-                                    })
-                                    .copied()
-                                    .collect();
-                                if let Some(selected) = available_stages.first() {
-                                    if self.new_sub_mission_stage.is_empty()
-                                        || !available_stages
-                                            .contains(&self.new_sub_mission_stage.as_str())
-                                    {
-                                        self.new_sub_mission_stage = (*selected).to_owned();
-                                    }
-                                    ui.horizontal(|ui| {
-                                        egui::ComboBox::from_id_salt(("subproject-stage", project.id))
-                                            .selected_text(&self.new_sub_mission_stage)
-                                            .show_ui(ui, |ui| {
-                                                for stage in &available_stages {
-                                                    ui.selectable_value(&mut self.new_sub_mission_stage, (*stage).to_owned(), *stage);
-                                                }
-                                            });
-                                        if ui.button(" Ajouter une mission ").clicked() {
-                                            add_sub_mission = Some((project.id, self.new_sub_mission_stage.clone()));
-                                        }
-                                    });
-                                }
-                                });
-                        });
-                        expanded_project_areas = Some((
+                        let mission_panel_rect = missions::draw_mission_panel(
+                            ui,
+                            project,
+                            theme,
+                            &mut self.new_sub_mission_stage,
+                            &mut actions,
+                        );
+                        actions.expanded_project_areas = Some((
                             project_row.response.rect.expand(5.0),
-                            mission_panel.response.rect.expand(5.0),
+                            mission_panel_rect.expand(5.0),
                         ));
                     }
                     ui.add_space(5.0);
@@ -1129,7 +956,7 @@ impl TrackerApp {
                 if self.restore_available {
                     ui.add_space(5.0);
                     if ui.button("Restaurer projets.json.bak").clicked() {
-                        restore_requested = true;
+                        actions.restore_requested = true;
                     }
                 }
             }
@@ -1139,21 +966,21 @@ impl TrackerApp {
                 ui.label(egui::RichText::new(text).color(color));
             }
         });
-        if restore_requested {
+        if actions.restore_requested {
             self.restore_confirmation = true;
         }
-        if hovered_project.is_some() {
+        if actions.hovered_project.is_some() {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        if self.hovered_project != hovered_project {
-            self.hovered_project = hovered_project;
+        if self.hovered_project != actions.hovered_project {
+            self.hovered_project = actions.hovered_project;
             ctx.request_repaint();
         }
         let clicked_outside_expanded_project = self.expanded_project.is_some()
             && ctx.input(|input| {
                 input.pointer.any_click()
                     && input.pointer.interact_pos().is_some_and(|position| {
-                        expanded_project_areas.is_none_or(|(row, panel)| {
+                        actions.expanded_project_areas.is_none_or(|(row, panel)| {
                             !row.contains(position) && !panel.contains(position)
                         })
                     })
@@ -1161,7 +988,7 @@ impl TrackerApp {
         if clicked_outside_expanded_project {
             self.expanded_project = None;
         }
-        if toggle_dark_mode {
+        if actions.toggle_dark_mode {
             let updated_settings = Settings {
                 dark_mode: !self.settings.dark_mode,
                 ..self.settings.clone()
@@ -1176,18 +1003,18 @@ impl TrackerApp {
                 }
             }
         }
-        if open_options {
+        if actions.open_options {
             self.options_sort_descending = self.settings.sort_descending;
             self.options_message = None;
             self.options_open = true;
         }
-        if open_about {
+        if actions.open_about {
             self.about_open = true;
         }
-        if add_requested {
+        if actions.add_requested {
             self.add_project_from_inputs();
         }
-        if let Some((id, sub_mission_id, change)) = project_action {
+        if let Some((id, sub_mission_id, change)) = actions.project_action {
             self.update_project(id, move |project| {
                 let hours = if let Some(mission_id) = sub_mission_id {
                     &mut project
@@ -1212,16 +1039,16 @@ impl TrackerApp {
             });
         }
         // Sauvegarde un brouillon une seule fois, dès que son champ n’est plus utilisé.
-        self.mission_valuation_draft = mission_valuation_draft;
-        for draft in finished_mission_valuation_drafts {
+        self.mission_valuation_draft = actions.mission_valuation_draft;
+        for draft in actions.finished_mission_valuation_drafts {
             self.save_mission_valuation_draft(draft);
         }
-        if !mission_valuation_draft_active
+        if !actions.mission_valuation_draft_active
             && let Some(draft) = self.mission_valuation_draft.take()
         {
             self.save_mission_valuation_draft(draft);
         }
-        if let Some((id, stage)) = add_sub_mission {
+        if let Some((id, stage)) = actions.add_sub_mission {
             self.update_project(id, move |project| {
                 if project
                     .sub_missions
@@ -1240,19 +1067,19 @@ impl TrackerApp {
                 Ok(())
             });
         }
-        if let Some(request) = remove_sub_mission {
+        if let Some(request) = actions.remove_sub_mission {
             self.pending_mission_removal = Some(request);
         }
-        if let Some(id) = project_click {
+        if let Some(id) = actions.project_click {
             self.expanded_project = (self.expanded_project != Some(id)).then_some(id);
         }
-        if let Some(request) = edit_request {
+        if let Some(request) = actions.edit_request {
             self.editing_project = Some(request);
         }
-        if let Some(request) = notes_request {
+        if let Some(request) = actions.notes_request {
             self.editing_project_notes = Some(request);
         }
-        if let Some(request) = delete_request {
+        if let Some(request) = actions.delete_request {
             self.pending_delete = Some(request);
         }
         if let Some(project) = &self.pending_delete {
