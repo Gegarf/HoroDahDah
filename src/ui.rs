@@ -337,6 +337,11 @@ impl TrackerApp {
 
     fn apply_refresh_result(&mut self, result: io::Result<Vec<Project>>) {
         self.last_refresh = Instant::now();
+        if result.is_err() {
+            // Après tout échec de lecture, le fichier est relu à l’actualisation suivante,
+            // même si sa date de modification ne change pas.
+            self.last_file_modified = None;
+        }
         match result {
             Ok(projects) => {
                 if self.first_creation

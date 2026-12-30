@@ -341,6 +341,67 @@ fn periodic_refresh_reads_in_the_background_and_updates_the_overview() {
     assert_eq!(app.overview.totals.hours, 2);
 }
 
+// Lance une actualisation, attend la lecture en arrière-plan et l’applique.
+// Échoue si aucune lecture n’a été relancée (fichier supposé inchangé à tort).
+fn refresh_once(app: &mut TrackerApp, ctx: &egui::Context) -> bool {
+    app.start_refresh(ctx);
+    let result = app
+        .refresh_receiver
+        .take()
+        .expect("la lecture doit être relancée à l’actualisation suivante")
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    let succeeded = result.is_ok();
+    app.apply_refresh_result(result);
+    succeeded
+}
+
+#[test]
+fn refresh_rereads_the_file_after_a_failure_even_with_the_same_modification_date() {
+    let (dir, mut app, path) = setup_app(&[named_project("Projet")]);
+    let ctx = egui::Context::default();
+    let hidden_path = dir.path().join("projets_cache.json");
+
+    // Lecture initiale réussie.
+    assert!(refresh_once(&mut app, &ctx));
+    assert!(app.refresh_error.is_none());
+
+    // Le fichier disparaît : la lecture échoue et l’erreur s’affiche.
+    fs::rename(&path, &hidden_path).unwrap();
+    assert!(!refresh_once(&mut app, &ctx));
+    assert!(app.refresh_error.is_some());
+
+    // Le fichier revient avec la même date de modification (un renommage la conserve) :
+    // il doit être relu pour effacer l’erreur.
+    fs::rename(&hidden_path, &path).unwrap();
+    assert!(refresh_once(&mut app, &ctx));
+    assert!(app.refresh_error.is_none());
+    assert_eq!(app.projects, [named_project("Projet")]);
+}
+
+#[test]
+fn refresh_rereads_the_file_after_a_would_block_failure() {
+    let (_dir, mut app, path) = setup_app(&[named_project("Projet")]);
+    let ctx = egui::Context::default();
+    assert!(refresh_once(&mut app, &ctx));
+
+    // Verrouille le fichier en écriture : la lecture partagée échoue avec WouldBlock.
+    // La date mémorisée est effacée pour simuler un fichier modifié.
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.try_lock().unwrap();
+    app.last_file_modified = None;
+    assert!(!refresh_once(&mut app, &ctx));
+
+    // Après libération du verrou, le fichier est de nouveau relu.
+    drop(file);
+    assert!(refresh_once(&mut app, &ctx));
+    assert!(app.refresh_error.is_none());
+}
+
 #[test]
 fn editing_one_field_preserves_an_external_change_to_another() {
     let project = Project {
