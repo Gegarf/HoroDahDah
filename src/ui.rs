@@ -299,14 +299,14 @@ impl TrackerApp {
     fn start_refresh(&mut self, ctx: &egui::Context) {
         self.last_refresh = Instant::now();
         // Vérifie si le fichier a été modifié depuis la dernière lecture.
-        if let Ok(metadata) = std::fs::metadata(&self.data_path) {
-            if let Ok(modified) = metadata.modified() {
-                if self.last_file_modified == Some(modified) {
-                    // Fichier inchangé, pas besoin de relire.
-                    return;
-                }
-                self.last_file_modified = Some(modified);
+        if let Ok(metadata) = std::fs::metadata(&self.data_path)
+            && let Ok(modified) = metadata.modified()
+        {
+            if self.last_file_modified == Some(modified) {
+                // Fichier inchangé, pas besoin de relire.
+                return;
             }
+            self.last_file_modified = Some(modified);
         }
         let path = self.data_path.clone();
         let (sender, receiver) = mpsc::channel();
