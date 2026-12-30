@@ -27,7 +27,7 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const WINDOW_RESTORE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -87,6 +87,7 @@ struct TrackerApp {
     update_status: Option<String>,
     update_should_exit: bool,
     last_refresh: Instant,
+    last_file_modified: Option<SystemTime>,
     refresh_receiver: Option<Receiver<io::Result<Vec<Project>>>>,
     message: Option<(String, bool)>,
     pending_delete: Option<Project>,
@@ -231,6 +232,7 @@ impl TrackerApp {
             update_status: None,
             update_should_exit: false,
             last_refresh: Instant::now(),
+            last_file_modified: None,
             refresh_receiver: None,
             message,
             pending_delete: None,
@@ -296,6 +298,16 @@ impl TrackerApp {
     // Lit le fichier local en arrière-plan pour garder l’interface réactive.
     fn start_refresh(&mut self, ctx: &egui::Context) {
         self.last_refresh = Instant::now();
+        // Vérifie si le fichier a été modifié depuis la dernière lecture.
+        if let Ok(metadata) = std::fs::metadata(&self.data_path) {
+            if let Ok(modified) = metadata.modified() {
+                if self.last_file_modified == Some(modified) {
+                    // Fichier inchangé, pas besoin de relire.
+                    return;
+                }
+                self.last_file_modified = Some(modified);
+            }
+        }
         let path = self.data_path.clone();
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
