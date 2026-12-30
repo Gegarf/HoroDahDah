@@ -720,6 +720,14 @@ impl eframe::App for TrackerApp {
         if let Some(draft) = self.mission_valuation_draft.take() {
             self.save_mission_valuation_draft(draft);
         }
+        // Enregistre aussi les éditeurs ouverts : leur méthode save ignore
+        // les saisies invalides ou inchangées.
+        if let Some(mut editor) = self.editing_project.take() {
+            editor.save(self);
+        }
+        if let Some(mut notes) = self.editing_project_notes.take() {
+            notes.save(self);
+        }
     }
 }
 

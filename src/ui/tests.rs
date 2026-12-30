@@ -693,6 +693,65 @@ fn mission_valuation_is_saved_on_application_exit() {
 }
 
 #[test]
+fn on_exit_saves_the_open_project_editor_name() {
+    let project = Project {
+        id: 1,
+        name: "Original".to_owned(),
+        ..Project::default()
+    };
+    let (_dir, mut app, path) = setup_app(std::slice::from_ref(&project));
+    let mut editor = EditProject::new(&project);
+    editor.name = "Nom en cours de saisie".to_owned();
+    app.editing_project = Some(editor);
+
+    eframe::App::on_exit(&mut app, None);
+
+    assert_eq!(
+        read_projects(&path).unwrap()[0].name,
+        "Nom en cours de saisie"
+    );
+}
+
+#[test]
+fn on_exit_saves_the_open_project_editor_valuation() {
+    let project = Project {
+        id: 1,
+        name: "Projet".to_owned(),
+        valuation: 100.0,
+        ..Project::default()
+    };
+    let (_dir, mut app, path) = setup_app(std::slice::from_ref(&project));
+    let mut editor = EditProject::new(&project);
+    editor.valuation = "250,75".to_owned();
+    app.editing_project = Some(editor);
+
+    eframe::App::on_exit(&mut app, None);
+
+    assert_eq!(read_projects(&path).unwrap()[0].valuation, 250.75);
+}
+
+#[test]
+fn on_exit_saves_the_open_notes_editor() {
+    let project = Project {
+        id: 1,
+        name: "Projet".to_owned(),
+        notes: "Note initiale".to_owned(),
+        ..Project::default()
+    };
+    let (_dir, mut app, path) = setup_app(std::slice::from_ref(&project));
+    let mut notes = EditProjectNotes::new(&project);
+    notes.notes = "Note en cours de saisie".to_owned();
+    app.editing_project_notes = Some(notes);
+
+    eframe::App::on_exit(&mut app, None);
+
+    assert_eq!(
+        read_projects(&path).unwrap()[0].notes,
+        "Note en cours de saisie"
+    );
+}
+
+#[test]
 fn mission_valuation_is_saved_after_dragging() {
     let mut fixture = MissionFixture::new();
     let start = fixture.field;
