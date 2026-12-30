@@ -14,7 +14,7 @@ use editors::{EditProject, EditProjectNotes, project_file_error};
 use missions::{MissionValuationDraft, SUB_MISSION_STAGES};
 
 use crate::data::{
-    MAX_HOURS, Project, ProjectOverview, Settings, SubMission, can_restore_projects,
+    Project, ProjectOverview, Settings, SubMission, can_restore_projects,
     create_projects, data_file_path, new_sub_mission_id, read_projects, read_settings,
     settings_file_path, write_settings_file,
 };
@@ -588,12 +588,6 @@ impl TrackerApp {
                     &mut project.hours
                 };
                 if change > 0 {
-                    if *hours >= MAX_HOURS {
-                        return Err(format!(
-                            "Le compteur d’heures ne peut pas dépasser {}.",
-                            MAX_HOURS
-                        ));
-                    }
                     *hours = hours
                         .checked_add(1)
                         .ok_or_else(|| "Le compteur d’heures a atteint sa limite.".to_owned())?;

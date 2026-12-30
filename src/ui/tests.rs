@@ -766,7 +766,7 @@ fn invalid_editor_message_is_drawn_on_consecutive_frames() {
         match shape {
             egui::Shape::Text(text) => {
                 let t = text.galley.text();
-                t.contains("La valeur doit être entre")
+                t.contains("La valeur doit être un montant positif ou nul")
                     || t.contains("Le nom du projet ne peut pas être vide")
             }
             egui::Shape::Vec(shapes) => shapes.iter().any(contains_error),

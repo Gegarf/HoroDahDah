@@ -38,7 +38,8 @@ impl TrackerApp {
                     ui.add(
                         egui::TextEdit::singleline(new_valuation)
                             .hint_text("1000")
-                            .desired_width(100.0),
+                            .desired_width(100.0)
+                            .char_limit(8),
                     );
                     let valid = !new_name.trim().is_empty() && parse_euros(new_valuation).is_some();
                     ui.add_enabled(valid, egui::Button::new(" Ajouter ").fill(ACCENT_COLOR))
@@ -238,8 +239,7 @@ pub(super) fn draw_project_list(
                         }
                         if !has_sub_missions {
                             let plus = ui
-                                .add_enabled(
-                                    project.hours < crate::data::MAX_HOURS,
+                                .add(
                                     egui::Button::new("")
                                         .min_size(egui::vec2(34.0, 34.0))
                                         .fill(ACCENT_COLOR),

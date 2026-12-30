@@ -13,10 +13,6 @@ use super::{
 
 const SCHEMA_VERSION: u32 = 1;
 
-// Limites raisonnables pour les compteurs d'heures et les montants.
-pub(crate) const MAX_HOURS: u32 = 200;
-pub(crate) const MAX_VALUATION: f64 = 100_000.0;
-
 #[derive(Serialize, Deserialize)]
 struct ProjectsFile {
     version: u32,
@@ -128,24 +124,6 @@ fn encode_projects(projects: &[Project]) -> io::Result<Vec<u8>> {
                 ),
             ));
         }
-        if project.valuation > MAX_VALUATION {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "Le montant du projet « {} » dépasse la limite de {:.0} €.",
-                    project.name, MAX_VALUATION
-                ),
-            ));
-        }
-        if project.hours > MAX_HOURS {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "Le nombre d'heures du projet « {} » dépasse la limite de {}.",
-                    project.name, MAX_HOURS
-                ),
-            ));
-        }
         for mission in &project.sub_missions {
             if !mission.valuation.is_finite() || mission.valuation < 0.0 {
                 return Err(io::Error::new(
@@ -153,24 +131,6 @@ fn encode_projects(projects: &[Project]) -> io::Result<Vec<u8>> {
                     format!(
                         "Le montant de la mission « {} » du projet « {} » est invalide.",
                         mission.stage, project.name
-                    ),
-                ));
-            }
-            if mission.valuation > MAX_VALUATION {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "Le montant de la mission « {} » du projet « {} » dépasse la limite de {:.0} €.",
-                        mission.stage, project.name, MAX_VALUATION
-                    ),
-                ));
-            }
-            if mission.hours > MAX_HOURS {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "Le nombre d'heures de la mission « {} » du projet « {} » dépasse la limite de {}.",
-                        mission.stage, project.name, MAX_HOURS
                     ),
                 ));
             }
@@ -629,40 +589,35 @@ mod tests {
     }
 
     #[test]
-    fn project_valuation_too_high_produces_clear_error() {
+    fn project_valuation_above_the_former_maximum_is_accepted() {
         let (_dir, path) = setup_with_projects(&[default_project()]);
-        let error = update_projects(&path, |projects| {
+        update_projects(&path, |projects| {
             projects[0].name = "Test".to_owned();
-            projects[0].valuation = MAX_VALUATION + 1.0;
+            projects[0].valuation = 1_000_000.0;
             Ok(())
         })
-        .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        let msg = error.to_string();
-        assert!(msg.contains("Test"));
-        assert!(msg.contains("dépasse la limite"));
-        assert!(msg.contains("100000"));
+        .unwrap();
+        let saved = read_projects(&path).unwrap();
+        assert_eq!(saved[0].name, "Test");
+        assert_eq!(saved[0].valuation, 1_000_000.0);
     }
 
     #[test]
-    fn project_hours_too_high_produces_clear_error() {
+    fn project_hours_above_the_former_maximum_are_accepted() {
         let (_dir, path) = setup_with_projects(&[default_project()]);
-        let error = update_projects(&path, |projects| {
+        update_projects(&path, |projects| {
             projects[0].name = "Test".to_owned();
-            projects[0].hours = MAX_HOURS + 1;
+            projects[0].hours = 1_000;
             Ok(())
         })
-        .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        let msg = error.to_string();
-        assert!(msg.contains("Test"));
-        assert!(msg.contains("heures"));
-        assert!(msg.contains("dépasse la limite"));
-        assert!(msg.contains(&MAX_HOURS.to_string()));
+        .unwrap();
+        let saved = read_projects(&path).unwrap();
+        assert_eq!(saved[0].name, "Test");
+        assert_eq!(saved[0].hours, 1_000);
     }
 
     #[test]
-    fn mission_valuation_too_high_produces_clear_error() {
+    fn mission_valuation_above_the_former_maximum_is_accepted() {
         let (_dir, path) = setup_with_projects(&[Project {
             id: 1,
             name: "Projet".to_owned(),
@@ -673,20 +628,18 @@ mod tests {
             }],
             ..Project::default()
         }]);
-        let error = update_projects(&path, |projects| {
-            projects[0].sub_missions[0].valuation = MAX_VALUATION + 1.0;
+        update_projects(&path, |projects| {
+            projects[0].sub_missions[0].valuation = 1_000_000.0;
             Ok(())
         })
-        .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        let msg = error.to_string();
-        assert!(msg.contains("Esquisse"));
-        assert!(msg.contains("Projet"));
-        assert!(msg.contains("dépasse la limite"));
+        .unwrap();
+        let saved = read_projects(&path).unwrap();
+        assert_eq!(saved[0].sub_missions[0].stage, "Esquisse");
+        assert_eq!(saved[0].sub_missions[0].valuation, 1_000_000.0);
     }
 
     #[test]
-    fn mission_hours_too_high_produces_clear_error() {
+    fn mission_hours_above_the_former_maximum_are_accepted() {
         let (_dir, path) = setup_with_projects(&[Project {
             id: 1,
             name: "Projet".to_owned(),
@@ -697,15 +650,13 @@ mod tests {
             }],
             ..Project::default()
         }]);
-        let error = update_projects(&path, |projects| {
-            projects[0].sub_missions[0].hours = MAX_HOURS + 1;
+        update_projects(&path, |projects| {
+            projects[0].sub_missions[0].hours = 1_000;
             Ok(())
         })
-        .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        let msg = error.to_string();
-        assert!(msg.contains("Esquisse"));
-        assert!(msg.contains("heures"));
-        assert!(msg.contains("dépasse la limite"));
+        .unwrap();
+        let saved = read_projects(&path).unwrap();
+        assert_eq!(saved[0].sub_missions[0].stage, "Esquisse");
+        assert_eq!(saved[0].sub_missions[0].hours, 1_000);
     }
 }

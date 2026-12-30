@@ -4,7 +4,7 @@ use super::components::{
 };
 use super::editors::merge_field;
 use super::{TrackerApp, UiActions};
-use crate::data::{Project, MAX_VALUATION};
+use crate::data::Project;
 use eframe::egui;
 
 // Étapes disponibles lors de l'ajout d'une mission à un projet.
@@ -27,7 +27,7 @@ pub(super) struct MissionValuationDraft {
 impl TrackerApp {
     // Enregistre une seule fois le brouillon avec sa valeur d’origine.
     pub(super) fn save_mission_valuation_draft(&mut self, draft: MissionValuationDraft) {
-        let valuation = draft.valuation.clamp(0.0, MAX_VALUATION);
+        let valuation = draft.valuation.max(0.0);
         if valuation == draft.original_valuation {
             return;
         }
@@ -99,7 +99,7 @@ pub(super) fn draw_mission_panel(
                         let response = ui.add(
                             egui::DragValue::new(&mut valuation)
                                 .speed(1.0)
-                                .range(0.0..=MAX_VALUATION)
+                                .range(0.0..=99_999.0)
                                 .suffix(" € "),
                         );
                         let valuation = valuation.max(0.0);
@@ -160,8 +160,7 @@ pub(super) fn draw_mission_panel(
                                 actions.project_action = Some((project.id, Some(mission.id), -1));
                             }
                             let plus = ui
-                                .add_enabled(
-                                    mission.hours < crate::data::MAX_HOURS,
+                                .add(
                                     egui::Button::new("")
                                         .min_size(egui::vec2(30.0, 30.0))
                                         .fill(ACCENT_COLOR),

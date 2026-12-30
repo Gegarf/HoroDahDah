@@ -2,7 +2,7 @@ use super::components::{
     EDIT_ERROR_COLOR, MUTED_COLOR, popup_frame, popup_heading, popup_section,
 };
 use super::TrackerApp;
-use crate::data::{Project, MAX_VALUATION};
+use crate::data::Project;
 use eframe::egui;
 use std::io;
 
@@ -215,7 +215,7 @@ pub(super) fn project_file_error(error: &io::Error) -> String {
             let msg = error.to_string();
             // Si le message vient d'une validation métier, l'afficher tel quel.
             // Sinon (JSON corrompu), afficher un message générique.
-            if msg.contains("dépasse la limite") || msg.contains("est invalide") {
+            if msg.contains("est invalide") {
                 msg
             } else {
                 "Les données du fichier de projets sont invalides. Vérifiez le JSON ou restaurez projets.json.bak si nécessaire.".to_owned()
@@ -233,7 +233,7 @@ pub(super) fn parse_euros(value: &str) -> Option<f64> {
         .replace(',', ".")
         .parse::<f64>()
         .ok()
-        .filter(|amount| amount.is_finite() && *amount >= 0.0 && *amount <= MAX_VALUATION)
+        .filter(|amount| amount.is_finite() && *amount >= 0.0)
 }
 
 impl TrackerApp {
@@ -278,7 +278,8 @@ impl TrackerApp {
                         let valuation_response = ui.add_enabled(
                             valuation_editable,
                             egui::TextEdit::singleline(&mut project.valuation)
-                                .desired_width(140.0),
+                                .desired_width(140.0)
+                                .char_limit(8),
                         );
                         if !valuation_editable {
                             ui.add_space(4.0);
@@ -301,10 +302,9 @@ impl TrackerApp {
                             }
                             if valuation_editable && !project.valuation_is_valid() {
                                 ui.label(
-                                    egui::RichText::new(format!(
-                                        "La valeur doit être entre 0 et {:.0} €.",
-                                        MAX_VALUATION
-                                    ))
+                                    egui::RichText::new(
+                                        "La valeur doit être un montant positif ou nul.",
+                                    )
                                     .color(EDIT_ERROR_COLOR),
                                 );
                             }
