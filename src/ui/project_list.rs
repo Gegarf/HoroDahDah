@@ -36,10 +36,11 @@ impl TrackerApp {
                     );
                     ui.label("Valeur (€)");
                     ui.add(
+                        // « 100000,99 » : 100 000 € avec centimes, soit 9 caractères.
                         egui::TextEdit::singleline(new_valuation)
                             .hint_text("1000")
                             .desired_width(100.0)
-                            .char_limit(8),
+                            .char_limit(9),
                     );
                     let valid = !new_name.trim().is_empty() && parse_euros(new_valuation).is_some();
                     ui.add_enabled(valid, egui::Button::new(" Ajouter ").fill(ACCENT_COLOR))

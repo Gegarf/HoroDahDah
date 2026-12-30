@@ -277,9 +277,10 @@ impl TrackerApp {
                         let valuation_editable = project.valuation_is_editable();
                         let valuation_response = ui.add_enabled(
                             valuation_editable,
+                            // « 100000,99 » : 100 000 € avec centimes, soit 9 caractères.
                             egui::TextEdit::singleline(&mut project.valuation)
                                 .desired_width(140.0)
-                                .char_limit(8),
+                                .char_limit(9),
                         );
                         if !valuation_editable {
                             ui.add_space(4.0);
